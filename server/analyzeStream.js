@@ -12,102 +12,159 @@ const DEFAULT_API_BASE_URL = process.env.API_BASE_URL || 'https://ttkk.inping.co
 const DEFAULT_API_KEY = process.env.API_KEY || 'sk-xl7wmNBKET4xcCdXC47xNlA4I7bPm6NB4SBNQzp8eeJDhLap';
 const DEFAULT_MODEL = process.env.DEFAULT_MODEL || 'gemini-3-pro-preview';
 
-const FALLBACK_MODELS = [
-  'grok-4-1-fast-non-reasoning',
+// 备选模型列表 - 用于并发请求和降级
+const ALL_MODELS = [
   'gemini-3-pro-preview',
+  'grok-4',
   'grok-4-mini-thinking-tahoe',
+  'gemini-2.5-flash',
+  'gpt-4o-mini',
 ];
 
-const FREE_INIT_POINTS = process.env.FREE_INIT_POINTS ? parseInt(process.env.FREE_INIT_POINTS, 10) : 1000;
 const COST_PER_ANALYSIS = process.env.COST_PER_ANALYSIS ? parseInt(process.env.COST_PER_ANALYSIS, 10) : 50;
 
 /**
  * 发送SSE事件到客户端
  */
 const sendSSE = (res, event, data) => {
-  res.write(`event: ${event}\n`);
-  res.write(`data: ${JSON.stringify(data)}\n\n`);
+  if (!res.writableEnded) {
+    res.write(`event: ${event}\n`);
+    res.write(`data: ${JSON.stringify(data)}\n\n`);
+  }
 };
 
 /**
- * 单次API请求
+ * 单次API请求 - 返回Promise
  */
-const makeRequest = async (currentModel, currentApiBaseUrl, currentApiKey, onProgress) => {
+const makeModelRequest = async (model, apiBaseUrl, apiKey, userPrompt, timeoutMs = 120000) => {
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 300000); // 5分钟超时
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    if (onProgress) onProgress('请求AI模型中...');
+    console.log(`[${model}] 开始请求...`);
+    const startTime = Date.now();
 
-    const response = await fetch(`${currentApiBaseUrl}/chat/completions`, {
+    const response = await fetch(`${apiBaseUrl}/chat/completions`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${currentApiKey}`,
+        Authorization: `Bearer ${apiKey}`,
       },
       signal: controller.signal,
       body: JSON.stringify({
-        model: currentModel,
+        model: model,
         messages: [
           { role: 'system', content: BAZI_SYSTEM_INSTRUCTION },
-          { role: 'user', content: onProgress.__userPrompt },
+          { role: 'user', content: userPrompt },
         ],
         temperature: 0.7,
       }),
     });
 
     clearTimeout(timeoutId);
-    return response;
+    const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
+
+    if (!response.ok) {
+      const errText = await response.text();
+      console.warn(`[${model}] 请求失败 (${elapsed}s): ${response.status} - ${errText.substring(0, 100)}`);
+      return { success: false, model, error: `HTTP ${response.status}`, elapsed };
+    }
+
+    const responseText = await response.text();
+    let jsonResult;
+    try {
+      jsonResult = JSON.parse(responseText);
+    } catch (e) {
+      console.warn(`[${model}] JSON解析失败 (${elapsed}s): ${responseText.substring(0, 100)}`);
+      return { success: false, model, error: 'INVALID_API_RESPONSE', elapsed };
+    }
+
+    let content = jsonResult.choices?.[0]?.message?.content;
+    if (!content) {
+      console.warn(`[${model}] 无内容返回 (${elapsed}s)`);
+      return { success: false, model, error: 'EMPTY_RESPONSE', elapsed };
+    }
+
+    // 清理内容
+    content = content.trim();
+    content = content.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+    content = content.replace(/^[\s\S]*?(?=\{)/m, '');
+    if (content.startsWith('```json')) content = content.slice(7);
+    else if (content.startsWith('```')) content = content.slice(3);
+    if (content.endsWith('```')) content = content.slice(0, -3);
+    content = content.trim();
+
+    const jsonStart = content.indexOf('{');
+    const jsonEnd = content.lastIndexOf('}');
+    if (jsonStart !== -1 && jsonEnd !== -1 && jsonEnd > jsonStart) {
+      content = content.slice(jsonStart, jsonEnd + 1);
+    }
+
+    let data;
+    try {
+      data = JSON.parse(content);
+    } catch (parseErr) {
+      console.warn(`[${model}] 内容JSON解析失败 (${elapsed}s): ${content.substring(0, 100)}`);
+      return { success: false, model, error: 'INVALID_JSON_FORMAT', elapsed };
+    }
+
+    if (!data.chartPoints || !Array.isArray(data.chartPoints)) {
+      console.warn(`[${model}] 数据结构错误 (${elapsed}s): 缺少chartPoints`);
+      return { success: false, model, error: 'INVALID_DATA_STRUCTURE', elapsed };
+    }
+
+    console.log(`[${model}] ✓ 成功 (${elapsed}s)`);
+    return { success: true, model, data, elapsed };
+
   } catch (error) {
     clearTimeout(timeoutId);
     if (error.name === 'AbortError') {
-      throw new Error('请求超时，请重试');
+      console.warn(`[${model}] 请求超时`);
+      return { success: false, model, error: 'TIMEOUT' };
     }
-    throw error;
+    console.warn(`[${model}] 请求异常: ${error.message}`);
+    return { success: false, model, error: error.message };
   }
 };
 
 /**
- * 带重试的单模型请求
+ * 并发请求多个模型，返回第一个成功的结果
  */
-const tryModelWithRetries = async (currentModel, apiBaseUrl, apiKey, onProgress) => {
-  let retryCount = 0;
-  const maxRetries = 1;
+const raceModels = async (models, apiBaseUrl, apiKey, userPrompt, onProgress) => {
+  onProgress(`正在并发请求 ${models.length} 个模型...`);
 
-  while (retryCount <= maxRetries) {
-    try {
-      const attemptMsg = retryCount === 0 ? `使用模型 ${currentModel}` : `重试第${retryCount}次...`;
-      if (onProgress) onProgress(attemptMsg);
+  // 创建所有请求的Promise
+  const promises = models.map(model =>
+    makeModelRequest(model, apiBaseUrl, apiKey, userPrompt, 180000)
+  );
 
-      const response = await makeRequest(currentModel, apiBaseUrl, apiKey, onProgress);
+  // 使用Promise.allSettled等待所有请求完成，但我们会在第一个成功时就返回
+  // 同时使用一个自定义的race逻辑
+  return new Promise((resolve) => {
+    let resolved = false;
+    const results = [];
+    let completedCount = 0;
 
-      if (response.ok) {
-        return { success: true, response, model: currentModel };
-      }
+    promises.forEach((promise, index) => {
+      promise.then(result => {
+        completedCount++;
+        results.push(result);
 
-      const errText = await response.text();
-      console.warn(`模型 ${currentModel} 请求失败:`, response.status, errText.substring(0, 200));
+        if (result.success && !resolved) {
+          resolved = true;
+          onProgress(`✓ 模型 ${result.model} 响应成功 (${result.elapsed}s)`);
+          resolve(result);
+        } else if (!result.success) {
+          onProgress(`✗ 模型 ${result.model} 失败: ${result.error}`);
+        }
 
-      if (response.status === 401 || response.status === 403) {
-        return { success: false, error: 'AUTH_ERROR', status: response.status, errText };
-      }
-
-      retryCount++;
-      if (retryCount <= maxRetries) {
-        if (onProgress) onProgress('请求失败，2秒后重试...');
-        await new Promise(resolve => setTimeout(resolve, 2000));
-      }
-    } catch (err) {
-      console.warn(`模型 ${currentModel} 请求异常:`, err.message);
-      retryCount++;
-      if (retryCount <= maxRetries) {
-        if (onProgress) onProgress(`网络异常，2秒后重试...`);
-        await new Promise(resolve => setTimeout(resolve, 2000));
-      }
-    }
-  }
-
-  return { success: false, error: 'FAILED_AFTER_RETRIES' };
+        // 如果所有请求都完成了但没有成功的
+        if (completedCount === promises.length && !resolved) {
+          resolve({ success: false, results });
+        }
+      });
+    });
+  });
 };
 
 /**
@@ -118,7 +175,7 @@ export const handleAnalyzeStream = async (req, res) => {
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');
   res.setHeader('Connection', 'keep-alive');
-  res.setHeader('X-Accel-Buffering', 'no'); // 禁用nginx缓冲
+  res.setHeader('X-Accel-Buffering', 'no');
 
   const body = req.body || {};
   const useCustomApi = Boolean(body.useCustomApi);
@@ -165,27 +222,19 @@ export const handleAnalyzeStream = async (req, res) => {
 
   const userPrompt = String(body.userPrompt || '').trim() || buildUserPrompt({ ...input, gender: input.gender });
 
-  // 构建模型列表
-  const modelsToTry = [modelName];
-  if (!useCustomApi) {
-    modelsToTry.push(...FALLBACK_MODELS);
-  }
-
   const inputId = nanoid();
   const startTime = Date.now();
 
   // 发送初始化进度
   sendSSE(res, 'progress', { message: '正在初始化...' });
 
-  // 启动心跳保活 (防止 Cloudflare/Nginx 504 超时)
-  // Cloudflare 等待 100s 无数据会断开，每 15s 发送一次注释行保活
+  // 启动心跳保活
   const keepAliveInterval = setInterval(() => {
     if (!res.writableEnded) {
       res.write(': keep-alive\n\n');
     }
-  }, 15000);
+  }, 10000); // 每10秒
 
-  // 确保请求结束时清除定时器
   const cleanup = () => clearInterval(keepAliveInterval);
   res.on('close', cleanup);
   res.on('finish', cleanup);
@@ -194,131 +243,105 @@ export const handleAnalyzeStream = async (req, res) => {
   const onProgress = (message) => {
     sendSSE(res, 'progress', { message });
   };
-  onProgress.__userPrompt = userPrompt;
 
-  // 依次尝试所有模型
-  let lastError = null;
-  let successResponse = null;
+  let result = null;
   let usedModel = null;
 
-  for (const currentModel of modelsToTry) {
-    const result = await tryModelWithRetries(currentModel, apiBaseUrl, apiKey, onProgress);
+  if (useCustomApi) {
+    // 自定义API模式 - 只使用用户指定的模型，带重试
+    onProgress(`使用自定义模型: ${modelName}`);
 
-    if (result.success) {
-      successResponse = result.response;
-      usedModel = result.model;
-      onProgress(`✓ 模型响应成功`);
-      break;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      onProgress(`尝试第 ${attempt} 次...`);
+      const response = await makeModelRequest(modelName, apiBaseUrl, apiKey, userPrompt, 180000);
+
+      if (response.success) {
+        result = response.data;
+        usedModel = modelName;
+        onProgress(`✓ 成功获取结果`);
+        break;
+      } else {
+        onProgress(`✗ 第 ${attempt} 次失败: ${response.error}`);
+        if (attempt < 3) {
+          onProgress('等待3秒后重试...');
+          await new Promise(r => setTimeout(r, 3000));
+        }
+      }
+    }
+  } else {
+    // 免费模式 - 并发请求多个模型
+    onProgress('启动多模型并发请求策略...');
+
+    // 第一轮：并发请求主模型和一个备选模型
+    const firstRoundModels = [modelName, 'grok-4'];
+    let raceResult = await raceModels(firstRoundModels, apiBaseUrl, apiKey, userPrompt, onProgress);
+
+    if (raceResult.success) {
+      result = raceResult.data;
+      usedModel = raceResult.model;
+    } else {
+      // 第二轮：尝试其他模型
+      onProgress('第一轮失败，启动第二轮备选模型...');
+      const secondRoundModels = ['gemini-2.5-flash', 'grok-4-mini-thinking-tahoe', 'gpt-4o-mini'];
+      raceResult = await raceModels(secondRoundModels, apiBaseUrl, apiKey, userPrompt, onProgress);
+
+      if (raceResult.success) {
+        result = raceResult.data;
+        usedModel = raceResult.model;
+      }
     }
 
-    lastError = result;
-    onProgress(`✗ 模型 ${currentModel} 失败`);
+    // 如果还是失败，最后尝试逐个请求
+    if (!result) {
+      onProgress('并发请求全部失败，尝试逐个请求...');
+      for (const model of ALL_MODELS) {
+        onProgress(`最后尝试: ${model}...`);
+        const response = await makeModelRequest(model, apiBaseUrl, apiKey, userPrompt, 120000);
+        if (response.success) {
+          result = response.data;
+          usedModel = model;
+          onProgress(`✓ 终于成功: ${model}`);
+          break;
+        }
+      }
+    }
   }
 
-  if (!successResponse) {
-    console.error('所有模型均失败:', lastError);
-
-    if (lastError?.error === 'AUTH_ERROR') {
-      sendSSE(res, 'error', {
-        error: 'API_AUTH_FAILED',
-        message: 'API密钥认证失败，请检查配置'
-      });
-      return res.end();
-    }
-
+  if (!result) {
+    console.error('所有模型均失败');
     sendSSE(res, 'error', {
       error: 'ALL_MODELS_FAILED',
-      message: '所有AI模型均无法响应，请稍后重试',
-      triedModels: modelsToTry
-    });
-    return res.end();
-  }
-
-  onProgress('正在解析AI响应...');
-
-  const responseText = await successResponse.text();
-  let jsonResult;
-  try {
-    jsonResult = JSON.parse(responseText);
-  } catch (e) {
-    console.error('API response parse error. Status:', successResponse.status);
-    console.error('Body preview:', responseText.substring(0, 200));
-    sendSSE(res, 'error', {
-      error: 'INVALID_API_RESPONSE',
-      message: 'AI服务返回了无效格式的数据'
-    });
-    return res.end();
-  }
-
-  let content = jsonResult.choices?.[0]?.message?.content;
-
-  if (!content) {
-    sendSSE(res, 'error', {
-      error: 'EMPTY_MODEL_RESPONSE',
-      message: '模型未返回内容'
+      message: '所有AI模型均无法响应，请稍后重试或使用自定义API'
     });
     return res.end();
   }
 
   onProgress('正在处理命理数据...');
 
-  // 清理markdown代码块
-  content = content.trim();
-  
-  // 移除 <think> 思考过程标签
-  content = content.replace(/<think>[\s\S]*?<\/think>/g, '').trim();
-
-  if (content.startsWith('```json')) content = content.slice(7);
-  else if (content.startsWith('```')) content = content.slice(3);
-  if (content.endsWith('```')) content = content.slice(0, -3);
-  content = content.trim();
-
-  let data;
-  try {
-    data = JSON.parse(content);
-  } catch (parseErr) {
-    console.error('JSON parse error:', parseErr.message);
-    sendSSE(res, 'error', {
-      error: 'INVALID_JSON_FORMAT',
-      message: '模型返回数据格式无效'
-    });
-    return res.end();
-  }
-
-  if (!data.chartPoints || !Array.isArray(data.chartPoints)) {
-    sendSSE(res, 'error', {
-      error: 'INVALID_MODEL_JSON',
-      message: '模型返回数据结构错误'
-    });
-    return res.end();
-  }
-
-  onProgress('生成人生K线图表...');
-
-  const result = {
-    chartData: data.chartPoints,
+  const finalResult = {
+    chartData: result.chartPoints,
     analysis: {
-      bazi: data.bazi || [],
-      summary: data.summary || '无摘要',
-      summaryScore: data.summaryScore || 5,
-      personality: data.personality || '无性格分析',
-      personalityScore: data.personalityScore || 5,
-      industry: data.industry || '无',
-      industryScore: data.industryScore || 5,
-      fengShui: data.fengShui || '建议多亲近自然，保持心境平和。',
-      fengShuiScore: data.fengShuiScore || 5,
-      wealth: data.wealth || '无',
-      wealthScore: data.wealthScore || 5,
-      marriage: data.marriage || '无',
-      marriageScore: data.marriageScore || 5,
-      health: data.health || '无',
-      healthScore: data.healthScore || 5,
-      family: data.family || '无',
-      familyScore: data.familyScore || 5,
-      crypto: data.crypto || '暂无交易分析',
-      cryptoScore: data.cryptoScore || 5,
-      cryptoYear: data.cryptoYear || '待定',
-      cryptoStyle: data.cryptoStyle || '现货定投',
+      bazi: result.bazi || [],
+      summary: result.summary || '无摘要',
+      summaryScore: result.summaryScore || 5,
+      personality: result.personality || '无性格分析',
+      personalityScore: result.personalityScore || 5,
+      industry: result.industry || '无',
+      industryScore: result.industryScore || 5,
+      fengShui: result.fengShui || '建议多亲近自然，保持心境平和。',
+      fengShuiScore: result.fengShuiScore || 5,
+      wealth: result.wealth || '无',
+      wealthScore: result.wealthScore || 5,
+      marriage: result.marriage || '无',
+      marriageScore: result.marriageScore || 5,
+      health: result.health || '无',
+      healthScore: result.healthScore || 5,
+      family: result.family || '无',
+      familyScore: result.familyScore || 5,
+      crypto: result.crypto || '暂无交易分析',
+      cryptoScore: result.cryptoScore || 5,
+      cryptoYear: result.cryptoYear || '待定',
+      cryptoStyle: result.cryptoStyle || '现货定投',
     },
   };
 
@@ -364,8 +387,8 @@ export const handleAnalyzeStream = async (req, res) => {
         inputId: inputId,
         cost,
         modelUsed: usedModel,
-        chartData: result.chartData,
-        analysisData: result.analysis,
+        chartData: finalResult.chartData,
+        analysisData: finalResult.analysis,
         processingTimeMs: Date.now() - startTime,
         status: 'completed',
       });
@@ -381,8 +404,8 @@ export const handleAnalyzeStream = async (req, res) => {
         inputId: inputId,
         cost: 0,
         modelUsed: usedModel,
-        chartData: result.chartData,
-        analysisData: result.analysis,
+        chartData: finalResult.chartData,
+        analysisData: finalResult.analysis,
         processingTimeMs: Date.now() - startTime,
         status: 'completed',
       });
@@ -411,6 +434,6 @@ export const handleAnalyzeStream = async (req, res) => {
   }
 
   // 发送完成事件
-  sendSSE(res, 'complete', { result, user, cost, isGuest });
+  sendSSE(res, 'complete', { result: finalResult, user, cost, isGuest, modelUsed: usedModel });
   res.end();
 };

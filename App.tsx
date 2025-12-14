@@ -4,7 +4,7 @@ import BaziForm from './components/BaziForm';
 import { UserInput, LifeDestinyResult } from './types';
 import { generateLifeAnalysis } from './services/geminiService';
 import { API_STATUS } from './constants';
-import { Sparkles, AlertCircle, Download, Twitter, Printer, Trophy, Loader2, User, Coins, LogOut, X, UserPlus } from 'lucide-react';
+import { Sparkles, AlertCircle, Download, Twitter, Printer, Trophy, Loader2, User, Coins, LogOut, X, UserPlus, History, LogIn } from 'lucide-react';
 
 // 懒加载重型组件
 const LifeKLineChart = lazy(() => import('./components/LifeKLineChart'));
@@ -41,16 +41,22 @@ const saveLocalHistory = (input: UserInput, result: LifeDestinyResult) => {
   }
 };
 
-// 注册弹窗组件
-const RegisterModal: React.FC<{
+// 注册/登录弹窗组件
+const AuthModal: React.FC<{
   isOpen: boolean;
   onClose: () => void;
   onSuccess: () => void;
-}> = ({ isOpen, onClose, onSuccess }) => {
+  initialMode?: 'login' | 'register';
+}> = ({ isOpen, onClose, onSuccess, initialMode = 'register' }) => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [mode, setMode] = useState<'login' | 'register'>(initialMode);
+
+  useEffect(() => {
+    setMode(initialMode);
+  }, [initialMode]);
 
   if (!isOpen) return null;
 
@@ -69,39 +75,63 @@ const RegisterModal: React.FC<{
 
     setLoading(true);
     try {
-      // 先尝试登录
-      let response = await fetch('/api/auth/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({ email, password }),
-      });
-
-      if (!response.ok) {
-        // 登录失败，尝试注册
-        response = await fetch('/api/auth/register', {
+      if (mode === 'login') {
+        // 登录模式
+        const response = await fetch('/api/auth/login', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           credentials: 'include',
           body: JSON.stringify({ email, password }),
         });
-      }
 
-      const data = await response.json();
+        const data = await response.json();
 
-      if (!response.ok) {
-        if (data.error === 'EMAIL_EXISTS') {
-          setError('该邮箱已注册，请检查密码是否正确');
-        } else if (data.error === 'INVALID_CREDENTIALS') {
-          setError('密码错误');
-        } else {
-          setError(data.error || '注册失败，请重试');
+        if (!response.ok) {
+          if (data.error === 'INVALID_CREDENTIALS') {
+            setError('邮箱或密码错误');
+          } else {
+            setError(data.error || '登录失败');
+          }
+          return;
         }
-        return;
-      }
 
-      onSuccess();
-      onClose();
+        onSuccess();
+        onClose();
+      } else {
+        // 注册模式 - 先尝试登录，失败再注册
+        let response = await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify({ email, password }),
+        });
+
+        if (!response.ok) {
+          // 登录失败，尝试注册
+          response = await fetch('/api/auth/register', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'include',
+            body: JSON.stringify({ email, password }),
+          });
+        }
+
+        const data = await response.json();
+
+        if (!response.ok) {
+          if (data.error === 'EMAIL_EXISTS') {
+            setError('该邮箱已注册，请检查密码是否正确');
+          } else if (data.error === 'INVALID_CREDENTIALS') {
+            setError('密码错误');
+          } else {
+            setError(data.error || '注册失败，请重试');
+          }
+          return;
+        }
+
+        onSuccess();
+        onClose();
+      }
     } catch (err) {
       setError('网络错误，请重试');
     } finally {
@@ -114,8 +144,8 @@ const RegisterModal: React.FC<{
       <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md mx-4 overflow-hidden animate-fade-in">
         <div className="bg-gradient-to-r from-indigo-600 to-purple-600 px-6 py-4 flex items-center justify-between">
           <div className="flex items-center gap-2 text-white">
-            <UserPlus className="w-5 h-5" />
-            <h3 className="font-bold text-lg">注册/登录以保存结果</h3>
+            {mode === 'login' ? <LogIn className="w-5 h-5" /> : <UserPlus className="w-5 h-5" />}
+            <h3 className="font-bold text-lg">{mode === 'login' ? '登录账号' : '注册/登录'}</h3>
           </div>
           <button onClick={onClose} className="text-white/80 hover:text-white">
             <X className="w-5 h-5" />
@@ -124,7 +154,9 @@ const RegisterModal: React.FC<{
 
         <form onSubmit={handleSubmit} className="p-6 space-y-4">
           <p className="text-gray-600 text-sm">
-            注册后可以：保存分析结果、查看历史记录、获得更多测算次数
+            {mode === 'login'
+              ? '登录后可以查看历史记录和点数余额'
+              : '注册后可以：保存分析结果、查看历史记录、获得更多测算次数'}
           </p>
 
           <div>
@@ -165,6 +197,11 @@ const RegisterModal: React.FC<{
                 <Loader2 className="w-4 h-4 animate-spin" />
                 处理中...
               </>
+            ) : mode === 'login' ? (
+              <>
+                <LogIn className="w-4 h-4" />
+                登录
+              </>
             ) : (
               <>
                 <UserPlus className="w-4 h-4" />
@@ -173,9 +210,15 @@ const RegisterModal: React.FC<{
             )}
           </button>
 
-          <p className="text-xs text-gray-500 text-center">
-            已有账号会自动登录，新邮箱会自动注册
-          </p>
+          <div className="text-center">
+            <button
+              type="button"
+              onClick={() => setMode(mode === 'login' ? 'register' : 'login')}
+              className="text-sm text-indigo-600 hover:text-indigo-800"
+            >
+              {mode === 'login' ? '没有账号？去注册' : '已有账号？去登录'}
+            </button>
+          </div>
         </form>
       </div>
     </div>
@@ -191,7 +234,9 @@ const App: React.FC = () => {
   const [currentInput, setCurrentInput] = useState<UserInput | null>(null);
   const [userInfo, setUserInfo] = useState<{ email: string; points: number } | null>(null);
   const [isGuest, setIsGuest] = useState(false);
-  const [showRegisterModal, setShowRegisterModal] = useState(false);
+  const [showAuthModal, setShowAuthModal] = useState(false);
+  const [authModalMode, setAuthModalMode] = useState<'login' | 'register'>('register');
+  const [showUserMenu, setShowUserMenu] = useState(false);
 
   // 检查登录状态
   useEffect(() => {
@@ -281,16 +326,43 @@ const App: React.FC = () => {
   };
 
   // 注册成功后的处理
-  const handleRegisterSuccess = () => {
+  const handleAuthSuccess = () => {
     setIsLoggedIn(true);
     setIsGuest(false);
     refreshUserInfo();
   };
 
+  // 登出处理
+  const handleLogout = async () => {
+    try {
+      await fetch('/api/auth/logout', {
+        method: 'POST',
+        credentials: 'include',
+      });
+    } catch {
+      // 忽略错误
+    }
+    setIsLoggedIn(false);
+    setUserInfo(null);
+    setShowUserMenu(false);
+  };
+
+  // 打开登录弹窗
+  const openLoginModal = () => {
+    setAuthModalMode('login');
+    setShowAuthModal(true);
+  };
+
+  // 打开注册弹窗
+  const openRegisterModal = () => {
+    setAuthModalMode('register');
+    setShowAuthModal(true);
+  };
+
   // 检查是否需要登录（游客模式下）
   const requireLogin = (action: () => void) => {
     if (isGuest && !isLoggedIn) {
-      setShowRegisterModal(true);
+      openRegisterModal();
     } else {
       action();
     }
@@ -305,7 +377,7 @@ const App: React.FC = () => {
 
     // 游客需要登录才能保存
     if (isGuest && !isLoggedIn) {
-      setShowRegisterModal(true);
+      openRegisterModal();
       return;
     }
 
@@ -459,11 +531,12 @@ const App: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-gray-50 flex flex-col items-center">
-      {/* 注册弹窗 */}
-      <RegisterModal
-        isOpen={showRegisterModal}
-        onClose={() => setShowRegisterModal(false)}
-        onSuccess={handleRegisterSuccess}
+      {/* 登录/注册弹窗 */}
+      <AuthModal
+        isOpen={showAuthModal}
+        onClose={() => setShowAuthModal(false)}
+        onSuccess={handleAuthSuccess}
+        initialMode={authModalMode}
       />
 
       {/* 游客横幅 */}
@@ -471,7 +544,7 @@ const App: React.FC = () => {
         <div className="fixed top-0 left-0 right-0 z-40 bg-gradient-to-r from-amber-500 to-orange-500 text-white py-2 px-4 text-center text-sm font-medium no-print">
           <span>🎁 您正在免费体验模式 - </span>
           <button
-            onClick={() => setShowRegisterModal(true)}
+            onClick={openRegisterModal}
             className="underline font-bold hover:text-yellow-200"
           >
             注册账号
@@ -481,7 +554,7 @@ const App: React.FC = () => {
       )}
 
       {/* Header */}
-      <header className={`w-full bg-white border-b border-gray-200 py-6 sticky z-50 no-print ${isGuest && result && !isLoggedIn ? 'top-10' : 'top-0'}`}>
+      <header className={`w-full bg-white border-b border-gray-200 py-4 sticky z-50 no-print ${isGuest && result && !isLoggedIn ? 'top-10' : 'top-0'}`}>
         <div className="max-w-7xl mx-auto px-4 flex items-center justify-between">
           <div className="flex items-center gap-3">
             <div className="bg-black text-white p-2 rounded-lg">
@@ -492,25 +565,61 @@ const App: React.FC = () => {
               <p className="text-xs text-gray-500 uppercase tracking-widest">Life Destiny K-Line</p>
             </div>
           </div>
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-3">
             {/* 用户状态显示 */}
             {isLoggedIn && userInfo ? (
-              <div className="flex items-center gap-3 bg-gradient-to-r from-indigo-50 to-purple-50 px-4 py-2 rounded-full border border-indigo-100">
-                <div className="flex items-center gap-1.5 text-indigo-700">
-                  <User className="w-4 h-4" />
-                  <span className="text-sm font-medium truncate max-w-[120px]">{userInfo.email}</span>
-                </div>
-                <div className="w-px h-4 bg-indigo-200"></div>
-                <div className="flex items-center gap-1.5 text-amber-600">
-                  <Coins className="w-4 h-4" />
-                  <span className="text-sm font-bold">{userInfo.points}</span>
-                  <span className="text-xs text-amber-500">点</span>
-                </div>
+              <div className="relative">
+                <button
+                  onClick={() => setShowUserMenu(!showUserMenu)}
+                  className="flex items-center gap-3 bg-gradient-to-r from-indigo-50 to-purple-50 px-4 py-2 rounded-full border border-indigo-100 hover:shadow-md transition-all"
+                >
+                  <div className="flex items-center gap-1.5 text-indigo-700">
+                    <User className="w-4 h-4" />
+                    <span className="text-sm font-medium truncate max-w-[100px] hidden sm:inline">{userInfo.email.split('@')[0]}</span>
+                  </div>
+                  <div className="w-px h-4 bg-indigo-200"></div>
+                  <div className="flex items-center gap-1 text-amber-600">
+                    <Coins className="w-4 h-4" />
+                    <span className="text-sm font-bold">{userInfo.points}</span>
+                  </div>
+                </button>
+                {/* 用户菜单下拉 */}
+                {showUserMenu && (
+                  <div className="absolute right-0 top-full mt-2 bg-white rounded-xl shadow-xl border border-gray-200 py-2 min-w-[200px] z-50">
+                    <div className="px-4 py-2 border-b border-gray-100">
+                      <p className="text-xs text-gray-500">当前账号</p>
+                      <p className="text-sm font-medium text-gray-800 truncate">{userInfo.email}</p>
+                    </div>
+                    <div className="px-4 py-2 border-b border-gray-100">
+                      <p className="text-xs text-gray-500">点数余额</p>
+                      <p className="text-lg font-bold text-amber-600">{userInfo.points} <span className="text-xs text-gray-500">点</span></p>
+                    </div>
+                    <button
+                      onClick={handleLogout}
+                      className="w-full px-4 py-2 text-left text-sm text-red-600 hover:bg-red-50 flex items-center gap-2"
+                    >
+                      <LogOut className="w-4 h-4" />
+                      退出登录
+                    </button>
+                  </div>
+                )}
               </div>
             ) : (
-              <div className="hidden md:flex items-center gap-2 text-sm text-gray-400 bg-gray-100 px-3 py-1.5 rounded-full">
-                <User className="w-4 h-4" />
-                <span>未登录</span>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={openLoginModal}
+                  className="flex items-center gap-1.5 px-3 py-2 text-sm font-medium text-gray-700 hover:text-indigo-600 hover:bg-gray-100 rounded-lg transition-all"
+                >
+                  <LogIn className="w-4 h-4" />
+                  <span className="hidden sm:inline">登录</span>
+                </button>
+                <button
+                  onClick={openRegisterModal}
+                  className="flex items-center gap-1.5 px-4 py-2 text-sm font-bold text-white bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 rounded-lg shadow-sm transition-all"
+                >
+                  <UserPlus className="w-4 h-4" />
+                  <span className="hidden sm:inline">注册</span>
+                </button>
               </div>
             )}
 

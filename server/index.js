@@ -37,13 +37,11 @@ const JWT_SECRET = process.env.JWT_SECRET || 'dev-secret-change-me';
 
 const DEFAULT_API_BASE_URL = process.env.API_BASE_URL || 'https://ttkk.inping.com/v1';
 const DEFAULT_API_KEY = process.env.API_KEY || 'sk-xl7wmNBKET4xcCdXC47xNlA4I7bPm6NB4SBNQzp8eeJDhLap'; // 免费API密钥
-const DEFAULT_MODEL = process.env.DEFAULT_MODEL || 'grok-4-1-fast-non-reasoning'; // 优先使用已知可用模型
+const DEFAULT_MODEL = process.env.DEFAULT_MODEL || 'gemini-3-pro-preview';
 
 // 模型降级列表：当主模型失败时依次尝试
 const FALLBACK_MODELS = [
-  'grok-4-1-fast-non-reasoning',
-  'gemini-3-pro-preview',
-  'grok-4-mini-thinking-tahoe',
+  'gemini-2.5-flash',
 ];
 
 const FREE_INIT_POINTS = process.env.FREE_INIT_POINTS ? parseInt(process.env.FREE_INIT_POINTS, 10) : 1000;
@@ -372,9 +370,12 @@ app.post('/api/analyze', async (req, res) => {
 
   // 清理可能的 markdown 代码块标记
   content = content.trim();
-  
-  // 移除 <think> 思考过程标签
-  content = content.replace(/<think>[\s\S]*?<\/think>/g, '').trim();
+
+  // 移除 <think> 思考过程标签（包括多行）
+  content = content.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+
+  // 移除可能的开场白（如"好的"、"我来分析"等）
+  content = content.replace(/^[\s\S]*?(?=\{)/m, '');
 
   if (content.startsWith('```json')) {
     content = content.slice(7);
@@ -385,6 +386,13 @@ app.post('/api/analyze', async (req, res) => {
     content = content.slice(0, -3);
   }
   content = content.trim();
+
+  // 尝试提取JSON对象（找到第一个{和最后一个}）
+  const jsonStart = content.indexOf('{');
+  const jsonEnd = content.lastIndexOf('}');
+  if (jsonStart !== -1 && jsonEnd !== -1 && jsonEnd > jsonStart) {
+    content = content.slice(jsonStart, jsonEnd + 1);
+  }
 
   let data;
   try {

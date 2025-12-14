@@ -14,16 +14,13 @@ export interface ProgressCallback {
 
 /**
  * 使用SSE流式获取分析结果，提供实时进度反馈
+ * 主要API - 支持长时间请求（通过心跳保活）
  */
-export const generateLifeAnalysisWithProgress = async (
+export const generateLifeAnalysis = async (
   input: UserInput,
   onProgress?: ProgressCallback
 ): Promise<AnalysisResponse> => {
   return new Promise((resolve, reject) => {
-    const eventSource = new EventSource('/api/analyze-stream?' + new URLSearchParams({
-      body: JSON.stringify(input)
-    }));
-
     // 使用fetch + SSE手动处理
     fetch('/api/analyze-stream', {
       method: 'POST',
@@ -35,7 +32,12 @@ export const generateLifeAnalysisWithProgress = async (
     }).then(async (response) => {
       if (!response.ok) {
         const payload = await response.json().catch(() => ({}));
-        throw new Error(payload?.message || '请求失败');
+
+        // 处理特定错误
+        if (payload?.error === 'INSUFFICIENT_POINTS') {
+          throw new Error(`点数不足（当前剩余 ${payload?.points ?? 0} 点），请充值或使用自定义 API。`);
+        }
+        throw new Error(payload?.message || payload?.error || '请求失败');
       }
 
       const reader = response.body?.getReader();
@@ -61,12 +63,21 @@ export const generateLifeAnalysisWithProgress = async (
         for (const line of lines) {
           if (!line.trim()) continue;
 
+          // 忽略心跳注释行
+          if (line.startsWith(': keep-alive')) continue;
+
           const eventMatch = line.match(/^event: (.+)$/m);
           const dataMatch = line.match(/^data: (.+)$/m);
 
           if (eventMatch && dataMatch) {
             const event = eventMatch[1];
-            const data = JSON.parse(dataMatch[1]);
+            let data;
+            try {
+              data = JSON.parse(dataMatch[1]);
+            } catch {
+              console.warn('无法解析SSE数据:', dataMatch[1]);
+              continue;
+            }
 
             if (event === 'progress') {
               onProgress?.(data.message);
@@ -79,23 +90,35 @@ export const generateLifeAnalysisWithProgress = async (
               });
               return;
             } else if (event === 'error') {
-              reject(new Error(data.message || data.error || '分析失败'));
+              // 处理特定错误码
+              if (data.error === 'INSUFFICIENT_POINTS') {
+                reject(new Error(`点数不足（当前剩余 ${data.points ?? 0} 点），请充值或使用自定义 API。`));
+              } else if (data.error === 'INVALID_JSON_FORMAT') {
+                reject(new Error('AI模型返回格式错误，请重试'));
+              } else if (data.error === 'ALL_MODELS_FAILED') {
+                reject(new Error('所有AI模型均无法响应，请稍后重试'));
+              } else {
+                reject(new Error(data.message || data.error || '分析失败'));
+              }
               return;
             }
           }
         }
       }
+
+      // 如果流结束但没有收到complete事件
+      reject(new Error('连接意外中断，请重试'));
     }).catch(error => {
-      console.error("Stream Error:", error);
+      console.error("Gemini/OpenAI API Error:", error);
       reject(error);
     });
   });
 };
 
 /**
- * 兼容旧版本的非流式API（作为降级方案）
+ * 兼容旧版本的非流式API（已废弃，保留用于降级）
  */
-export const generateLifeAnalysis = async (input: UserInput): Promise<AnalysisResponse> => {
+export const generateLifeAnalysisLegacy = async (input: UserInput): Promise<AnalysisResponse> => {
   try {
     const response = await fetch('/api/analyze', {
       method: 'POST',
