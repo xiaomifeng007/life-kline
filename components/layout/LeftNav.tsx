@@ -1,6 +1,6 @@
 import React from 'react';
-import { NavLink } from 'react-router-dom';
-import { Sparkles, Home, BookOpen, FolderOpen, Send, User, Coins, LogIn, UserPlus, LogOut } from 'lucide-react';
+import { NavLink, useLocation } from 'react-router-dom';
+import { Sparkles, Home, BookOpen, FolderOpen, Send, User, Coins, LogIn, UserPlus, LogOut, LayoutDashboard } from 'lucide-react';
 
 interface LeftNavProps {
   isLoggedIn: boolean;
@@ -15,6 +15,7 @@ const LeftNav: React.FC<LeftNavProps> = ({
   onLoginClick,
   onLogout,
 }) => {
+  const location = useLocation();
   return (
     <div className="flex flex-col h-full p-4">
       {/* Logo */}
@@ -71,6 +72,23 @@ const LeftNav: React.FC<LeftNavProps> = ({
           <FolderOpen className="w-6 h-6" />
           <span className="text-lg">案例库</span>
         </NavLink>
+
+        {/* Dashboard - Only show when logged in */}
+        {isLoggedIn && (
+          <NavLink
+            to="/dashboard"
+            className={({ isActive }) =>
+              `flex items-center gap-4 px-4 py-3 rounded-full transition-all ${
+                isActive || location.pathname.startsWith('/dashboard')
+                  ? 'bg-indigo-100 text-indigo-700 font-semibold'
+                  : 'text-gray-700 hover:bg-gray-100'
+              }`
+            }
+          >
+            <LayoutDashboard className="w-6 h-6" />
+            <span className="text-lg">控制面板</span>
+          </NavLink>
+        )}
 
         {/* Telegram Link */}
         <a

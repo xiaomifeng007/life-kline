@@ -1,0 +1,235 @@
+import React, { useState } from 'react';
+import { Star, Edit, Trash2, Check, Calendar, MapPin, User as UserIcon, TrendingUp } from 'lucide-react';
+import { UserInput, Gender } from '../../types';
+
+interface ProfileCardProps {
+  profile: UserInput & {
+    id: string;
+    isDefault: boolean;
+    createdAt: string;
+  };
+  isCurrent?: boolean;
+  onEdit: () => void;
+  onDelete: () => void;
+  onSetDefault: () => void;
+  onSelect: () => void;
+}
+
+const ProfileCard: React.FC<ProfileCardProps> = ({
+  profile,
+  isCurrent,
+  onEdit,
+  onDelete,
+  onSetDefault,
+  onSelect
+}) => {
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+
+  const getGenderIcon = () => {
+    return profile.gender === Gender.MALE ? '♂️' : '♀️';
+  };
+
+  const formatDate = (dateString: string) => {
+    const date = new Date(dateString);
+    return date.toLocaleDateString('en-US', {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric'
+    });
+  };
+
+  const handleDelete = () => {
+    onDelete();
+    setShowDeleteConfirm(false);
+  };
+
+  const renderMiniChart = () => {
+    // Mock mini K-line chart data
+    const mockData = [30, 45, 35, 60, 40, 70, 50, 65, 55, 80];
+    const max = Math.max(...mockData);
+    const min = Math.min(...mockData);
+    const range = max - min;
+
+    return (
+      <div className="h-16 flex items-end justify-between space-x-1 px-1">
+        {mockData.map((value, index) => {
+          const height = ((value - min) / range) * 100;
+          const isGreen = index % 3 === 0 || index % 3 === 1;
+
+          return (
+            <div
+              key={index}
+              className="flex-1 rounded-t-xs"
+              style={{
+                height: `${height}%`,
+                backgroundColor: isGreen ? '#10b981' : '#ef4444'
+              }}
+            />
+          );
+        })}
+      </div>
+    );
+  };
+
+  return (
+    <>
+      <div className={`bg-white rounded-lg shadow-sm hover:shadow-md transition-shadow p-5 ${
+        isCurrent ? 'ring-2 ring-blue-500' : ''
+      }`}>
+        {/* Default Badge */}
+        {profile.isDefault && (
+          <div className="flex items-center space-x-1 text-amber-600 text-xs font-medium mb-3">
+            <Star className="w-3 h-3 fill-current" />
+            <span>Default Profile</span>
+          </div>
+        )}
+
+        {/* Profile Info */}
+        <div className="space-y-3 mb-4">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center space-x-2">
+              <div className="p-2 bg-blue-50 rounded-lg">
+                <UserIcon className="w-5 h-5 text-blue-600" />
+              </div>
+              <div>
+                <h3 className="font-semibold text-gray-900">
+                  {profile.name || 'Unnamed Profile'}
+                </h3>
+                <p className="text-xs text-gray-500">
+                  Created {formatDate(profile.createdAt)}
+                </p>
+              </div>
+            </div>
+            <span className="text-2xl">{getGenderIcon()}</span>
+          </div>
+
+          {/* Bazi Info */}
+          <div className="space-y-2">
+            <div className="flex items-center space-x-2 text-xs text-gray-600">
+              <Calendar className="w-3 h-3" />
+              <span>Year: {profile.birthYear}</span>
+            </div>
+
+            {(profile.birthPlace) && (
+              <div className="flex items-center space-x-2 text-xs text-gray-600">
+                <MapPin className="w-3 h-3" />
+                <span>{profile.birthPlace}</span>
+              </div>
+            )}
+
+            <div className="bg-gray-50 rounded p-2">
+              <p className="text-xs font-medium text-gray-700 mb-1">Bazi Pillars:</p>
+              <div className="grid grid-cols-4 gap-1 text-xs">
+                <div className="text-center">
+                  <div className="text-gray-500">Year</div>
+                  <div className="font-mono font-bold">{profile.yearPillar || '--'}</div>
+                </div>
+                <div className="text-center">
+                  <div className="text-gray-500">Month</div>
+                  <div className="font-mono font-bold">{profile.monthPillar || '--'}</div>
+                </div>
+                <div className="text-center">
+                  <div className="text-gray-500">Day</div>
+                  <div className="font-mono font-bold">{profile.dayPillar || '--'}</div>
+                </div>
+                <div className="text-center">
+                  <div className="text-gray-500">Hour</div>
+                  <div className="font-mono font-bold">{profile.hourPillar || '--'}</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Mini K-line Chart Preview */}
+        <div className="bg-gray-50 rounded-lg p-3 mb-4">
+          <div className="flex items-center space-x-1 mb-2">
+            <TrendingUp className="w-3 h-3 text-gray-600" />
+            <p className="text-xs text-gray-600">Life Destiny Preview</p>
+          </div>
+          {renderMiniChart()}
+        </div>
+
+        {/* Action Buttons */}
+        <div className="space-y-2">
+          <button
+            onClick={onSelect}
+            className={`w-full py-2 px-3 rounded-lg text-sm font-medium transition-colors ${
+              isCurrent
+                ? 'bg-green-100 text-green-700'
+                : 'bg-blue-600 text-white hover:bg-blue-700'
+            }`}
+          >
+            {isCurrent ? (
+              <>
+                <Check className="w-4 h-4 inline mr-1" />
+                Currently Selected
+              </>
+            ) : (
+              'View Analysis'
+            )}
+          </button>
+
+          <div className="flex space-x-2">
+            <button
+              onClick={onEdit}
+              className="flex-1 py-2 px-3 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 transition-colors text-sm font-medium flex items-center justify-center"
+            >
+              <Edit className="w-4 h-4 mr-1" />
+              Edit
+            </button>
+
+            {!profile.isDefault ? (
+              <button
+                onClick={onSetDefault}
+                className="flex-1 py-2 px-3 bg-amber-100 text-amber-700 rounded-lg hover:bg-amber-200 transition-colors text-sm font-medium flex items-center justify-center"
+              >
+                <Star className="w-4 h-4 mr-1" />
+                Set Default
+              </button>
+            ) : (
+              <div className="flex-1" />
+            )}
+
+            <button
+              onClick={() => setShowDeleteConfirm(true)}
+              className="py-2 px-3 bg-red-100 text-red-700 rounded-lg hover:bg-red-200 transition-colors text-sm font-medium"
+            >
+              <Trash2 className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Delete Confirmation Modal */}
+      {showDeleteConfirm && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-lg p-6 max-w-sm w-full">
+            <h3 className="text-lg font-semibold text-gray-900 mb-2">
+              Delete Profile?
+            </h3>
+            <p className="text-gray-600 mb-6">
+              Are you sure you want to delete "{profile.name || 'Unnamed Profile'}"? This action cannot be undone.
+            </p>
+            <div className="flex space-x-3">
+              <button
+                onClick={() => setShowDeleteConfirm(false)}
+                className="flex-1 py-2 px-4 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleDelete}
+                className="flex-1 py-2 px-4 bg-red-600 text-white rounded-lg hover:bg-red-700 transition-colors"
+              >
+                Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+};
+
+export default ProfileCard;

@@ -6,6 +6,7 @@ export enum Gender {
 
 export interface UserInput {
   name?: string;
+  birthPlace?: string;
   gender: Gender;
   birthYear: string;   // 出生年份 (如 1990)
   yearPillar: string;  // 年柱
@@ -87,4 +88,11 @@ export interface HistoryListItem {
   createdAt: string;
   cost: number;
   summary: string;
+}
+
+// Profile Management Types
+export interface UserProfile extends UserInput {
+  id: string;
+  isDefault: boolean;
+  createdAt: string;
 }

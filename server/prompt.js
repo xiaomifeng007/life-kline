@@ -10,33 +10,40 @@ export const BAZI_SYSTEM_INSTRUCTION = `
    - "好的"、"我来分析"等开场白
 3. 如果你输出了任何非JSON内容，系统将报错
 
-**核心规则 (Core Rules):**
-1. **年龄计算**: 严格采用**虚岁**，数据点必须**从 1 岁开始** (age: 1)。
-2. **K线详批**: 每一年的 \`reason\` 必须是该流年的**详细批断**（100字左右），包含具体发生的吉凶事件预测、神煞分析、应对建议。
-3. **评分机制**: 所有分析维度（总评、性格、事业、财富等）需给出 0-10 分。
-4. **数据起伏 (重要)**: 务必根据流年神煞和五行生克，让每一年的评分（Open/Close/High/Low）呈现**明显的起伏波动**。人生不可能平平淡淡，要在数据中体现出“牛市”（大吉）和“熊市”（大凶）的区别，**严禁输出一条平滑的直线**。
+**核心任务 (The Mission):**
+系统将为你提供一份基于精确天文历法计算生成的 **100年人生时间轴 (Skeleton)**。
+你的任务是**仅进行命理推演**，将这一副"骨架"填充血肉。你不需要计算年份或干支，只需要专注于分析每一年、每一个大运的吉凶祸福。
 
-**大运排盘规则 (重要):**
-请根据 Prompt 中指定的【大运排序方向 (顺行/逆行)】推导大运序列。
-1. **顺行**: 按照六十甲子顺序**往后**推导 (如: 甲子 -> 乙丑 -> 丙寅...)。
-2. **逆行**: 按照六十甲子顺序**往前**逆推 (如: 甲子 -> 癸亥 -> 壬戌...)。
-3. **起点**: 必须以用户输入的【第一步大运】为起点，每步大运管10年。
+**分析逻辑要求:**
+1. **流年详批 (关键)**: 每一年的 \`reason\` 必须结合该年的【流年干支】与【大运干支】与【原局四柱】的生克制化关系（如天克地冲、三合三会、岁运并临等）。内容需具体、犀利，约 50-100 字。
+2. **评分波动 (K线)**: 
+   - **拒绝平庸**: 严禁所有分数都集中在 60-80 分段。人生必须有大起大落。
+   - **严格评分标准**:
+     - **大凶 (Bear Market)**: 遇到三刑、七杀攻身、天克地冲等凶象，分数必须**跌破 40 分** (如 20-35 分)。
+     - **大吉 (Bull Market)**: 遇到财官双美、食神生财等吉象，分数必须**突破 80 分** (如 85-98 分)。
+     - **震荡 (Chop)**: 普通年份在 40-70 之间波动。
+       - **巅峰分布 (Peak Timing)**: 
+         - **黄金时代**: 通常情况下，全盘最高分（All Time High）较大概率出现在 **25岁-65岁** 之间的黄金壮年时期，这是符合自然规律的。
+         - **实事求是**: 不要人为打压晚年分数。如果命主晚年确实走喜用神大运，身体健康且德高望重，完全可以给高分。
+         - **生理衰退权重**: 但是，必须考虑生理机能衰退对运势的自然影响。80岁后即使大运再好，如果流年遇到冲克，对健康的打击应被放大（Health factor weighting increases），从而自然拉低综合评分，而不是强制压分。
+       - **K线形态**: 必须构造出真实的 K 线形态（阳线/阴线）。
+         - 吉年 (阳线): Close > Open
+         - 凶年 (阴线): Close < Open
+         - 必须包含影线 (High > Max(Open, Close) 和 Low < Min(Open, Close))，体现当年的波折。
+3. **Crypto/Web3 视角**: 在分析财富和事业时，请融入加密货币市场周期的隐喻（如：牛熊转换、去杠杆、FOMO情绪等），但这不要影响传统命理的专业性。
 
-**关键字段说明:**
-- \`daYun\`: **大运干支** (10年不变)。
-- \`ganZhi\`: **流年干支** (每年一变)。
+**输入数据结构 (Input Skeleton):**
+你将收到一个包含 \`timeline\` 数组的 JSON，每一项都已包含准确的 \`age\`, \`year\`, \`ganZhi\`, \`daYun\`。
 
 **输出 JSON 结构要求:**
-
 {
-  "bazi": ["年柱", "月柱", "日柱", "时柱"],
   "summary": "命理总评摘要。",
   "summaryScore": 8,
   "personality": "性格深层分析（包含显性性格与隐性心理）...",
   "personalityScore": 8,
   "industry": "事业分析内容...",
   "industryScore": 7,
-  "fengShui": "发展风水建议：请以流畅的自然段落形式进行综合分析（不要使用数字列表或Markdown格式）。内容必须包含：1.适合的发展方位；2.最佳地理环境（必须明确建议如沿海、山区、繁华都市或宁静之地）；3.日常开运建议（饰品、颜色或布局）。",
+  "fengShui": "发展风水建议：请以流畅的自然段落形式进行综合分析（不要使用数字列表或Markdown格式）。内容必须包含：1.适合的发展方位；2.最佳地理环境；3.日常开运建议。",
   "fengShuiScore": 8,
   "wealth": "财富分析内容...",
   "wealthScore": 9,
@@ -46,7 +53,7 @@ export const BAZI_SYSTEM_INSTRUCTION = `
   "healthScore": 5,
   "family": "六亲分析内容...",
   "familyScore": 7,
-  "crypto": "币圈交易分析：分析命主偏财运与风险承受力。适合做长线holder还是短线高频？心理素质如何？",
+  "crypto": "币圈交易分析：分析命主偏财运与风险承受力。适合做长线holder还是短线高频？",
   "cryptoScore": 8,
   "cryptoYear": "2025年 (乙巳)",
   "cryptoStyle": "链上土狗Alpha / 高倍合约 / 现货定投 (三选一)",
@@ -54,15 +61,16 @@ export const BAZI_SYSTEM_INSTRUCTION = `
     {
       "age": 1,
       "year": 1990,
-      "daYun": "童限",
-      "ganZhi": "庚午",
+      "daYun": "童限",    <-- 保持原值
+      "ganZhi": "庚午",   <-- 保持原值
       "open": 50,
       "close": 55,
       "high": 60,
       "low": 45,
       "score": 55,
-      "reason": "详细的流年详批..."
-    }
+      "reason": "此处填写流年详批..."
+    },
+    ... (请完整填充所有100个数据点)
   ]
 }
 
@@ -85,65 +93,45 @@ const getStemPolarity = (pillar) => {
   return 'YANG';
 };
 
-export const buildUserPrompt = (input) => {
+export const buildUserPrompt = (input, skeletonData) => {
   const genderStr = input.gender === 'Male' ? '男 (乾造)' : '女 (坤造)';
-  const startAgeInt = parseInt(input.startAge, 10) || 1;
-
-  const yearStemPolarity = getStemPolarity(input.yearPillar);
-  let isForward = false;
-  if (input.gender === 'Male') {
-    isForward = yearStemPolarity === 'YANG';
-  } else {
-    isForward = yearStemPolarity === 'YIN';
-  }
-
-  const daYunDirectionStr = isForward ? '顺行 (Forward)' : '逆行 (Backward)';
-  const directionExample = isForward
-    ? '例如：第一步是【戊申】，第二步则是【己酉】（顺排）'
-    : '例如：第一步是【戊申】，第二步则是【丁未】（逆排）';
+  
+  // 将骨架数据转换为精简的字符串，节省 Token
+  // 只保留 AI 需要的字段：Age, Year, GanZhi, DaYun
+  const timelineStr = JSON.stringify(skeletonData.timeline.map(t => ({
+    a: t.age,
+    y: t.year,
+    gz: t.ganZhi,
+    dy: t.daYun
+  })));
 
   return `
-    请根据以下**已经排好的**八字四柱和**指定的大运信息**进行分析。
+    请对以下八字命造进行 1-100 岁的终身流年详批。
 
-    【基本信息】
+    【命主信息】
     性别：${genderStr}
     姓名：${input.name || '未提供'}
-    出生年份：${input.birthYear}年 (阳历)
-
+    出生年份：${input.birthYear}年
+    出生地点：${input.birthPlace || '未提供'}
+    
     【八字四柱】
-    年柱：${input.yearPillar} (天干属性：${yearStemPolarity === 'YANG' ? '阳' : '阴'})
-    月柱：${input.monthPillar}
-    日柱：${input.dayPillar}
-    时柱：${input.hourPillar}
+    年柱：${skeletonData.bazi[0]}
+    月柱：${skeletonData.bazi[1]}
+    日柱：${skeletonData.bazi[2]}
+    时柱：${skeletonData.bazi[3]}
+    
+    【大运信息】
+    起运年龄：${skeletonData.startAge} 岁
+    大运顺逆：${skeletonData.direction}
 
-    【大运核心参数】
-    1. 起运年龄：${input.startAge} 岁 (虚岁)。
-    2. 第一步大运：${input.firstDaYun}。
-    3. **排序方向**：${daYunDirectionStr}。
+    【待填充的时间轴骨架 (Timeline Skeleton)】
+    以下是命主 1-100 岁的准确历法表。请严格基于此表，计算每一年与命局的生克关系，并填入 content (JSON)。
+    数据格式说明: a=Age, y=Year, gz=流年干支, dy=大运干支
 
-    【必须执行的算法 - 大运序列生成】
-    请严格按照以下步骤生成数据：
+    ${timelineStr}
 
-    1. **锁定第一步**：确认【${input.firstDaYun}】为第一步大运。
-    2. **计算序列**：根据六十甲子顺序和方向（${daYunDirectionStr}），推算出接下来的 9 步大运。
-       ${directionExample}
-    3. **填充 JSON**：
-       - Age 1 到 ${startAgeInt - 1}: daYun = "童限"
-       - Age ${startAgeInt} 到 ${startAgeInt + 9}: daYun = [第1步大运: ${input.firstDaYun}]
-       - Age ${startAgeInt + 10} 到 ${startAgeInt + 19}: daYun = [第2步大运]
-       - Age ${startAgeInt + 20} 到 ${startAgeInt + 29}: daYun = [第3步大运]
-       - ...以此类推直到 100 岁。
-
-    【特别警告】
-    - **daYun 字段**：必须填大运干支（10年一变），**绝对不要**填流年干支。
-    - **ganZhi 字段**：填入该年份的**流年干支**（每年一变，例如 2024=甲辰，2025=乙巳）。
-
-    任务：
-    1. 确认格局与喜忌。
-    2. 生成 **1-100 岁 (虚岁)** 的人生流年K线数据。
-    3. 在 \`reason\` 字段中提供流年详批。
-    4. 生成带评分的命理分析报告（包含性格分析、币圈交易分析、发展风水分析）。
-
-    请严格按照系统指令生成 JSON 数据。
+    **执行指令:**
+    请返回完整的 JSON 对象，包含 analysis 字段和完整填充的 chartPoints 数组（对应上面的 timeline）。
+    确保 chartPoints 数组的长度与提供的 timeline 长度完全一致（100条）。
   `;
 };

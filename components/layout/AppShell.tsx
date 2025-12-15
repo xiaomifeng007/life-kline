@@ -65,7 +65,7 @@ const AppShell: React.FC<AppShellProps> = ({
         <main className="pb-16">
           <Outlet />
         </main>
-        <MobileNav />
+        <MobileNav isLoggedIn={isLoggedIn} />
       </div>
     </div>
   );

@@ -129,6 +129,71 @@ const initDatabase = () => {
     )
   `);
 
+  // 用户档案表（存储每个用户的多个八字档案，最多10个）
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS user_profiles (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      gender TEXT NOT NULL CHECK (gender IN ('male', 'female')),
+      birth_year INTEGER NOT NULL,
+      year_pillar TEXT,
+      month_pillar TEXT,
+      day_pillar TEXT,
+      hour_pillar TEXT,
+      start_age INTEGER,
+      first_da_yun TEXT,
+      birth_place TEXT,
+      is_default INTEGER DEFAULT 0 CHECK (is_default IN (0, 1)),
+      created_at TEXT NOT NULL,
+      updated_at TEXT,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    )
+  `);
+
+  // 分享奖励表（基于信任，无限制）
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS share_rewards (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      platform TEXT NOT NULL CHECK (platform IN ('wechat', 'weibo', 'qq', 'douyin', 'xiaohongshu', 'other')),
+      analysis_id TEXT,
+      points_rewarded INTEGER DEFAULT 300,
+      shared_at TEXT NOT NULL,
+      ip_address TEXT,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    )
+  `);
+
+  // 运势缓存表
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS fortune_cache (
+      id TEXT PRIMARY KEY,
+      profile_id TEXT NOT NULL,
+      fortune_type TEXT NOT NULL CHECK (fortune_type IN ('daily', 'monthly', 'yearly')),
+      date_key TEXT NOT NULL,
+      predictions TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      FOREIGN KEY (profile_id) REFERENCES user_profiles(id) ON DELETE CASCADE
+    )
+  `);
+
+  // 用户偏好设置表
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS user_preferences (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL UNIQUE,
+      theme TEXT DEFAULT 'light' CHECK (theme IN ('light', 'dark')),
+      notifications_enabled INTEGER DEFAULT 1 CHECK (notifications_enabled IN (0, 1)),
+      default_profile_id TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY (default_profile_id) REFERENCES user_profiles(id) ON DELETE SET NULL
+    )
+  `);
+
   // 创建索引
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
@@ -140,6 +205,15 @@ const initDatabase = () => {
     CREATE INDEX IF NOT EXISTS idx_knowledge_category ON knowledge_articles(category);
     CREATE INDEX IF NOT EXISTS idx_knowledge_slug ON knowledge_articles(slug);
     CREATE INDEX IF NOT EXISTS idx_cases_curve_type ON cases(curve_type);
+
+    -- 新表索引
+    CREATE INDEX IF NOT EXISTS idx_user_profiles_user_id ON user_profiles(user_id);
+    CREATE INDEX IF NOT EXISTS idx_user_profiles_user_id_default ON user_profiles(user_id, is_default);
+    CREATE INDEX IF NOT EXISTS idx_share_rewards_user_id ON share_rewards(user_id);
+    CREATE INDEX IF NOT EXISTS idx_share_rewards_shared_at ON share_rewards(shared_at);
+    CREATE INDEX IF NOT EXISTS idx_fortune_cache_profile_type_date ON fortune_cache(profile_id, fortune_type, date_key);
+    CREATE INDEX IF NOT EXISTS idx_fortune_cache_expires_at ON fortune_cache(expires_at);
+    CREATE INDEX IF NOT EXISTS idx_user_preferences_user_id ON user_preferences(user_id);
   `);
 
   console.log('✓ 数据库初始化完成');
@@ -674,6 +748,361 @@ export const getCases = (curveType, limit = 20, offset = 0) => {
 export const incrementCaseView = (id) => {
   const stmt = db.prepare('UPDATE cases SET view_count = view_count + 1 WHERE id = ?');
   stmt.run(id);
+};
+
+// ============ User Profiles ============
+
+// 创建用户档案
+export const createUserProfile = (input) => {
+  // 检查用户档案数量限制
+  const countStmt = db.prepare('SELECT COUNT(*) as count FROM user_profiles WHERE user_id = ?');
+  const { count } = countStmt.get(input.userId);
+
+  if (count >= 10) {
+    throw new Error('用户最多只能创建10个档案');
+  }
+
+  // 如果设置为默认，先取消其他默认档案
+  if (input.isDefault) {
+    const clearDefaultStmt = db.prepare('UPDATE user_profiles SET is_default = 0 WHERE user_id = ?');
+    clearDefaultStmt.run(input.userId);
+  }
+
+  const stmt = db.prepare(`
+    INSERT INTO user_profiles (
+      id, user_id, name, gender, birth_year, year_pillar, month_pillar,
+      day_pillar, hour_pillar, start_age, first_da_yun, birth_place,
+      is_default, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  const now = new Date().toISOString();
+  stmt.run(
+    input.id,
+    input.userId,
+    input.name,
+    input.gender,
+    input.birthYear,
+    input.yearPillar || null,
+    input.monthPillar || null,
+    input.dayPillar || null,
+    input.hourPillar || null,
+    input.startAge || null,
+    input.firstDaYun || null,
+    input.birthPlace || null,
+    input.isDefault ? 1 : 0,
+    now,
+    now
+  );
+
+  return { ...input, id: input.id, createdAt: now, updatedAt: now };
+};
+
+// 获取用户的所有档案
+export const getUserProfiles = (userId, limit = 10) => {
+  const stmt = db.prepare(`
+    SELECT * FROM user_profiles
+    WHERE user_id = ?
+    ORDER BY is_default DESC, created_at DESC
+    LIMIT ?
+  `);
+  return stmt.all(userId, limit).map(row => ({
+    id: row.id,
+    userId: row.user_id,
+    name: row.name,
+    gender: row.gender,
+    birthYear: row.birth_year,
+    yearPillar: row.year_pillar,
+    monthPillar: row.month_pillar,
+    dayPillar: row.day_pillar,
+    hourPillar: row.hour_pillar,
+    startAge: row.start_age,
+    firstDaYun: row.first_da_yun,
+    birthPlace: row.birth_place,
+    isDefault: row.is_default === 1,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  }));
+};
+
+// 根据ID获取档案
+export const getUserProfileById = (id) => {
+  const stmt = db.prepare('SELECT * FROM user_profiles WHERE id = ?');
+  const row = stmt.get(id);
+  if (!row) return null;
+
+  return {
+    id: row.id,
+    userId: row.user_id,
+    name: row.name,
+    gender: row.gender,
+    birthYear: row.birth_year,
+    yearPillar: row.year_pillar,
+    monthPillar: row.month_pillar,
+    dayPillar: row.day_pillar,
+    hourPillar: row.hour_pillar,
+    startAge: row.start_age,
+    firstDaYun: row.first_da_yun,
+    birthPlace: row.birth_place,
+    isDefault: row.is_default === 1,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+};
+
+// 更新用户档案
+export const updateUserProfile = (id, data) => {
+  const fields = [];
+  const values = [];
+
+  Object.entries(data).forEach(([key, value]) => {
+    if (value !== undefined && key !== 'id' && key !== 'userId') {
+      fields.push(`${key} = ?`);
+      values.push(value);
+    }
+  });
+
+  if (fields.length === 0) return null;
+
+  fields.push('updated_at = ?');
+  values.push(new Date().toISOString());
+  values.push(id);
+
+  const stmt = db.prepare(`
+    UPDATE user_profiles
+    SET ${fields.join(', ')}
+    WHERE id = ?
+  `);
+
+  stmt.run(...values);
+  return getUserProfileById(id);
+};
+
+// 设置默认档案
+export const setDefaultProfile = (userId, profileId) => {
+  // 先取消所有默认档案
+  const clearStmt = db.prepare('UPDATE user_profiles SET is_default = 0 WHERE user_id = ?');
+  clearStmt.run(userId);
+
+  // 设置新的默认档案
+  const setStmt = db.prepare('UPDATE user_profiles SET is_default = 1, updated_at = ? WHERE id = ? AND user_id = ?');
+  const now = new Date().toISOString();
+  const result = setStmt.run(now, profileId, userId);
+
+  return result.changes > 0;
+};
+
+// 删除用户档案
+export const deleteUserProfile = (id) => {
+  const stmt = db.prepare('DELETE FROM user_profiles WHERE id = ?');
+  const result = stmt.run(id);
+  return result.changes > 0;
+};
+
+// ============ Share Rewards ============
+
+// 创建分享奖励记录
+export const createShareReward = (data) => {
+  const stmt = db.prepare(`
+    INSERT INTO share_rewards (
+      id, user_id, platform, analysis_id, points_rewarded, shared_at, ip_address
+    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  const now = new Date().toISOString();
+  stmt.run(
+    data.id,
+    data.userId,
+    data.platform,
+    data.analysisId || null,
+    data.pointsRewarded || 300,
+    now,
+    data.ipAddress || null
+  );
+
+  // 更新用户积分
+  updateUserPoints(data.userId, (data.currentPoints || 0) + (data.pointsRewarded || 300));
+
+  return {
+    id: data.id,
+    userId: data.userId,
+    platform: data.platform,
+    analysisId: data.analysisId,
+    pointsRewarded: data.pointsRewarded || 300,
+    sharedAt: now,
+  };
+};
+
+// 获取用户的分享奖励记录
+export const getUserShareRewards = (userId, limit = 50, offset = 0) => {
+  const stmt = db.prepare(`
+    SELECT * FROM share_rewards
+    WHERE user_id = ?
+    ORDER BY shared_at DESC
+    LIMIT ? OFFSET ?
+  `);
+
+  return stmt.all(userId, limit, offset).map(row => ({
+    id: row.id,
+    userId: row.user_id,
+    platform: row.platform,
+    analysisId: row.analysis_id,
+    pointsRewarded: row.points_rewarded,
+    sharedAt: row.shared_at,
+    ipAddress: row.ip_address,
+  }));
+};
+
+// 获取今日分享次数
+export const getTodayShareCount = (userId) => {
+  const today = new Date().toISOString().split('T')[0];
+  const stmt = db.prepare(`
+    SELECT COUNT(*) as count FROM share_rewards
+    WHERE user_id = ? AND shared_at LIKE ?
+  `);
+  const result = stmt.get(userId, `${today}%`);
+  return result.count;
+};
+
+// ============ Fortune Cache ============
+
+// 创建运势缓存
+export const createFortuneCache = (data) => {
+  const stmt = db.prepare(`
+    INSERT OR REPLACE INTO fortune_cache (
+      id, profile_id, fortune_type, date_key, predictions, created_at, expires_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  const now = new Date().toISOString();
+  stmt.run(
+    data.id,
+    data.profileId,
+    data.fortuneType,
+    data.dateKey,
+    JSON.stringify(data.predictions),
+    now,
+    data.expiresAt
+  );
+
+  return { ...data, createdAt: now };
+};
+
+// 获取运势缓存
+export const getFortuneCache = (profileId, fortuneType, dateKey) => {
+  const stmt = db.prepare(`
+    SELECT * FROM fortune_cache
+    WHERE profile_id = ? AND fortune_type = ? AND date_key = ? AND expires_at > ?
+  `);
+
+  const row = stmt.get(profileId, fortuneType, dateKey, new Date().toISOString());
+  if (!row) return null;
+
+  return {
+    id: row.id,
+    profileId: row.profile_id,
+    fortuneType: row.fortune_type,
+    dateKey: row.date_key,
+    predictions: JSON.parse(row.predictions),
+    createdAt: row.created_at,
+    expiresAt: row.expires_at,
+  };
+};
+
+// 清理过期缓存
+export const cleanExpiredFortuneCache = () => {
+  const stmt = db.prepare('DELETE FROM fortune_cache WHERE expires_at <= ?');
+  const result = stmt.run(new Date().toISOString());
+  return result.changes;
+};
+
+// ============ User Preferences ============
+
+// 创建用户偏好设置
+export const createUserPreferences = (userId) => {
+  const stmt = db.prepare(`
+    INSERT OR IGNORE INTO user_preferences (
+      id, user_id, theme, notifications_enabled, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?)
+  `);
+
+  const now = new Date().toISOString();
+  const id = `pref_${userId}_${Date.now()}`;
+
+  stmt.run(
+    id,
+    userId,
+    'light',
+    1,
+    now,
+    now
+  );
+
+  return {
+    id,
+    userId,
+    theme: 'light',
+    notificationsEnabled: true,
+    createdAt: now,
+    updatedAt: now,
+  };
+};
+
+// 获取用户偏好设置
+export const getUserPreferences = (userId) => {
+  const stmt = db.prepare(`
+    SELECT * FROM user_preferences WHERE user_id = ?
+  `);
+
+  const row = stmt.get(userId);
+  if (!row) return null;
+
+  return {
+    id: row.id,
+    userId: row.user_id,
+    theme: row.theme,
+    notificationsEnabled: row.notifications_enabled === 1,
+    defaultProfileId: row.default_profile_id,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+};
+
+// 更新用户偏好设置
+export const updateUserPreferences = (userId, data) => {
+  const fields = [];
+  const values = [];
+
+  Object.entries(data).forEach(([key, value]) => {
+    if (value !== undefined && key !== 'id' && key !== 'userId') {
+      // 转换驼峰命名
+      let dbKey = key;
+      if (key === 'notificationsEnabled') dbKey = 'notifications_enabled';
+      if (key === 'defaultProfileId') dbKey = 'default_profile_id';
+
+      fields.push(`${dbKey} = ?`);
+      if (key === 'notificationsEnabled') {
+        values.push(value ? 1 : 0);
+      } else {
+        values.push(value);
+      }
+    }
+  });
+
+  if (fields.length === 0) return null;
+
+  fields.push('updated_at = ?');
+  values.push(new Date().toISOString());
+  values.push(userId);
+
+  const stmt = db.prepare(`
+    UPDATE user_preferences
+    SET ${fields.join(', ')}
+    WHERE user_id = ?
+  `);
+
+  stmt.run(...values);
+  return getUserPreferences(userId);
 };
 
 // 导出数据库实例（用于高级操作）

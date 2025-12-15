@@ -1,21 +1,21 @@
 import React, { useState, useEffect } from 'react';
 import { Gender } from '../types';
-import { MapPin, Calendar, Clock, Zap, ChevronDown, Sparkles } from 'lucide-react';
+import { MapPin, Calendar, Clock, Zap, Sparkles } from 'lucide-react';
 
 // 动态导入 lunar-javascript 以减少初始加载
-let Lunar: any, Solar: any, EightChar: any;
+let Lunar: any, Solar: any;
 
 const loadLunarLib = async () => {
   if (!Lunar) {
     const lib = await import('lunar-javascript');
     Lunar = lib.Lunar;
     Solar = lib.Solar;
-    EightChar = lib.EightChar;
   }
 };
 
 interface SmartBaziInputProps {
   onBaziCalculated: (data: {
+    birthPlace?: string;
     birthYear: string;
     yearPillar: string;
     monthPillar: string;
@@ -54,9 +54,20 @@ const CHINA_CITIES = [
 const SmartBaziInput: React.FC<SmartBaziInputProps> = ({ onBaziCalculated, gender }) => {
   const [birthDate, setBirthDate] = useState('');
   const [birthTime, setBirthTime] = useState('12:00');
-  const [selectedCity, setSelectedCity] = useState('北京');
+  const [birthPlace, setBirthPlace] = useState('北京');
   const [calculatedBazi, setCalculatedBazi] = useState<any>(null);
   const [error, setError] = useState('');
+
+  const resolveCityFromBirthPlace = (place: string) => {
+    const normalized = String(place || '').trim();
+    if (!normalized) return CHINA_CITIES[0];
+
+    const exact = CHINA_CITIES.find(c => c.name === normalized || `${c.name}市` === normalized);
+    if (exact) return exact;
+
+    const included = CHINA_CITIES.find(c => normalized.includes(c.name) || normalized.includes(`${c.name}市`));
+    return included || CHINA_CITIES[0];
+  };
 
   const calculateBazi = async () => {
     try {
@@ -75,7 +86,7 @@ const SmartBaziInput: React.FC<SmartBaziInputProps> = ({ onBaziCalculated, gende
       const [hour, minute] = birthTime.split(':').map(Number);
 
       // 计算真太阳时偏移 (中国标准时间使用东经120度,计算各地偏移)
-      const city = CHINA_CITIES.find(c => c.name === selectedCity);
+      const city = resolveCityFromBirthPlace(birthPlace);
       const longitudeOffset = city ? (city.longitude - 120) * 4 : 0; // 每度经度4分钟时差
 
       // 调整时间
@@ -136,6 +147,7 @@ const SmartBaziInput: React.FC<SmartBaziInputProps> = ({ onBaziCalculated, gende
       }
 
       const baziData = {
+        birthPlace: birthPlace || city?.name || '北京',
         birthYear: year.toString(),
         yearPillar,
         monthPillar,
@@ -163,7 +175,7 @@ const SmartBaziInput: React.FC<SmartBaziInputProps> = ({ onBaziCalculated, gende
     if (birthDate && birthTime) {
       calculateBazi();
     }
-  }, [birthDate, birthTime, selectedCity, gender]);
+  }, [birthDate, birthTime, birthPlace, gender]);
 
   return (
     <div className="bg-gradient-to-br from-indigo-50 to-blue-50 p-6 rounded-2xl border border-indigo-200 space-y-4">
@@ -213,20 +225,18 @@ const SmartBaziInput: React.FC<SmartBaziInputProps> = ({ onBaziCalculated, gende
           <MapPin className="w-4 h-4 text-indigo-600" />
           出生地点 (用于真太阳时修正)
         </label>
-        <div className="relative">
-          <select
-            value={selectedCity}
-            onChange={(e) => setSelectedCity(e.target.value)}
-            className="w-full px-4 py-2.5 border border-indigo-200 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none bg-white font-medium appearance-none pr-10"
-          >
-            {CHINA_CITIES.map((city) => (
-              <option key={city.name} value={city.name}>
-                {city.name}
-              </option>
-            ))}
-          </select>
-          <ChevronDown className="absolute right-3 top-1/2 transform -translate-y-1/2 w-5 h-5 text-gray-400 pointer-events-none" />
-        </div>
+        <input
+          value={birthPlace}
+          onChange={(e) => setBirthPlace(e.target.value)}
+          list="birthplace-suggestions"
+          placeholder="优先输入城市（如：北京/上海/深圳），也支持完整地址"
+          className="w-full px-4 py-2.5 border border-indigo-200 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none bg-white font-medium"
+        />
+        <datalist id="birthplace-suggestions">
+          {CHINA_CITIES.map((city) => (
+            <option key={city.name} value={city.name} />
+          ))}
+        </datalist>
       </div>
 
       {/* 错误提示 */}

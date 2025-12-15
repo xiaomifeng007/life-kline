@@ -1,0 +1,247 @@
+import React, { useState, useEffect } from 'react';
+import { Plus, User, Settings, Star, Trash2, Edit } from 'lucide-react';
+import ProfileCard from './ProfileCard';
+import CreateProfileModal from './CreateProfileModal';
+import { UserInput, Gender } from '../../types';
+
+interface UserProfile extends UserInput {
+  id: string;
+  isDefault: boolean;
+  createdAt: string;
+}
+
+interface ProfileManagerProps {
+  onProfileSelect?: (profile: UserProfile) => void;
+  currentProfileId?: string;
+}
+
+const ProfileManager: React.FC<ProfileManagerProps> = ({
+  onProfileSelect,
+  currentProfileId
+}) => {
+  const [profiles, setProfiles] = useState<UserProfile[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [showCreateModal, setShowCreateModal] = useState(false);
+  const [editingProfile, setEditingProfile] = useState<UserProfile | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  // Load profiles from localStorage or API
+  useEffect(() => {
+    const loadProfiles = async () => {
+      try {
+        setIsLoading(true);
+        // For now, load from localStorage
+        if (typeof window !== 'undefined') {
+          const savedProfiles = localStorage.getItem('lifekline_profiles');
+          if (savedProfiles) {
+            const parsed = JSON.parse(savedProfiles);
+            setProfiles(parsed);
+          }
+        }
+
+        // TODO: Load from API when backend is ready
+        // const response = await fetch('/api/profiles');
+        // const data = await response.json();
+        // setProfiles(data);
+      } catch (err) {
+        setError('Failed to load profiles');
+        console.error('Error loading profiles:', err);
+      } finally {
+        setIsLoading(false);
+      }
+    };
+
+    loadProfiles();
+  }, []);
+
+  // Save profiles to localStorage
+  const saveProfiles = async (updatedProfiles: UserProfile[]) => {
+    try {
+      // Save to localStorage for now
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('lifekline_profiles', JSON.stringify(updatedProfiles));
+      }
+
+      // TODO: Save to API when backend is ready
+      // await fetch('/api/profiles', {
+      //   method: 'POST',
+      //   headers: { 'Content-Type': 'application/json' },
+      //   body: JSON.stringify({ profiles: updatedProfiles })
+      // });
+
+      setProfiles(updatedProfiles);
+    } catch (err) {
+      setError('Failed to save profiles');
+      console.error('Error saving profiles:', err);
+    }
+  };
+
+  const handleCreateProfile = async (profileData: UserInput) => {
+    const newProfile: UserProfile = {
+      ...profileData,
+      id: Date.now().toString(),
+      isDefault: profiles.length === 0, // First profile is default
+      createdAt: new Date().toISOString(),
+    };
+
+    const updatedProfiles = [...profiles, newProfile];
+    await saveProfiles(updatedProfiles);
+    setShowCreateModal(false);
+  };
+
+  const handleEditProfile = async (profileData: UserInput) => {
+    if (!editingProfile) return;
+
+    const updatedProfiles = profiles.map(p =>
+      p.id === editingProfile.id
+        ? { ...p, ...profileData }
+        : p
+    );
+
+    await saveProfiles(updatedProfiles);
+    setEditingProfile(null);
+  };
+
+  const handleDeleteProfile = async (profileId: string) => {
+    const profileToDelete = profiles.find(p => p.id === profileId);
+
+    // Don't allow deletion if it's the only profile
+    if (profiles.length <= 1) {
+      setError('Cannot delete the only profile');
+      return;
+    }
+
+    // If deleting default profile, make another one default
+    let updatedProfiles = profiles.filter(p => p.id !== profileId);
+
+    if (profileToDelete?.isDefault && updatedProfiles.length > 0) {
+      updatedProfiles[0].isDefault = true;
+    }
+
+    await saveProfiles(updatedProfiles);
+  };
+
+  const handleSetDefault = async (profileId: string) => {
+    const updatedProfiles = profiles.map(p => ({
+      ...p,
+      isDefault: p.id === profileId
+    }));
+
+    await saveProfiles(updatedProfiles);
+  };
+
+  const openEditModal = (profile: UserProfile) => {
+    setEditingProfile(profile);
+  };
+
+  const closeModal = () => {
+    setShowCreateModal(false);
+    setEditingProfile(null);
+  };
+
+  if (isLoading) {
+    return (
+      <div className="min-h-screen bg-gray-50 p-4">
+        <div className="max-w-7xl mx-auto">
+          <div className="flex items-center justify-center h-64">
+            <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600"></div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-gray-50 p-4">
+      <div className="max-w-7xl mx-auto">
+        {/* Header */}
+        <div className="bg-white rounded-lg shadow-sm p-6 mb-6">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center space-x-3">
+              <div className="p-2 bg-blue-100 rounded-lg">
+                <User className="w-6 h-6 text-blue-600" />
+              </div>
+              <div>
+                <h1 className="text-2xl font-bold text-gray-900">Profile Management</h1>
+                <p className="text-gray-600">Manage your Bazi profiles and life destiny analysis</p>
+              </div>
+            </div>
+
+            <button
+              onClick={() => setShowCreateModal(true)}
+              disabled={profiles.length >= 10}
+              className="flex items-center space-x-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors disabled:bg-gray-400 disabled:cursor-not-allowed"
+            >
+              <Plus className="w-5 h-5" />
+              <span>Add Profile</span>
+            </button>
+          </div>
+
+          {profiles.length >= 10 && (
+            <p className="mt-3 text-sm text-amber-600">
+              Maximum of 10 profiles reached. Delete an existing profile to add a new one.
+            </p>
+          )}
+        </div>
+
+        {/* Error Message */}
+        {error && (
+          <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-lg mb-6">
+            {error}
+          </div>
+        )}
+
+        {/* Profiles Grid */}
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+          {profiles.map((profile) => (
+            <ProfileCard
+              key={profile.id}
+              profile={profile}
+              isCurrent={profile.id === currentProfileId}
+              onEdit={() => openEditModal(profile)}
+              onDelete={() => handleDeleteProfile(profile.id)}
+              onSetDefault={() => handleSetDefault(profile.id)}
+              onSelect={() => onProfileSelect?.(profile)}
+            />
+          ))}
+        </div>
+
+        {/* Empty State */}
+        {profiles.length === 0 && (
+          <div className="bg-white rounded-lg shadow-sm p-12 text-center">
+            <div className="mx-auto w-24 h-24 bg-gray-100 rounded-full flex items-center justify-center mb-4">
+              <User className="w-12 h-12 text-gray-400" />
+            </div>
+            <h3 className="text-lg font-medium text-gray-900 mb-2">No profiles yet</h3>
+            <p className="text-gray-600 mb-6">Create your first profile to start analyzing your life destiny</p>
+            <button
+              onClick={() => setShowCreateModal(true)}
+              className="inline-flex items-center space-x-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
+            >
+              <Plus className="w-5 h-5" />
+              <span>Create First Profile</span>
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Create/Edit Modal */}
+      {showCreateModal && (
+        <CreateProfileModal
+          onClose={closeModal}
+          onSave={handleCreateProfile}
+        />
+      )}
+
+      {editingProfile && (
+        <CreateProfileModal
+          onClose={closeModal}
+          onSave={handleEditProfile}
+          initialData={editingProfile}
+        />
+      )}
+    </div>
+  );
+};
+
+export default ProfileManager;

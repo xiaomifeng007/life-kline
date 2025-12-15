@@ -35,10 +35,21 @@ import {
   getCases,
   incrementCaseView,
   getDb,
+  createShareReward,
+  getUserShareRewards,
+  getUserProfiles,
+  createUserProfile,
+  getUserProfileById,
+  updateUserProfile,
+  deleteUserProfile,
+  setDefaultProfile,
+  getUserPreferences,
+  updateUserPreferences,
 } from './database.js';
 import { hashPassword, verifyPassword, signToken, requireAuth, getTokenFromReq, verifyToken } from './auth.js';
 import { BAZI_SYSTEM_INSTRUCTION, buildUserPrompt } from './prompt.js';
 import { handleAnalyzeStream } from './analyzeStream.js';
+import { calculateLifeTimeline } from './baziCalculator.js';
 
 dotenv.config();
 
@@ -203,6 +214,7 @@ app.post('/api/analyze', async (req, res) => {
 
   const input = {
     name: body.name || '',
+    birthPlace: body.birthPlace || '',
     gender: body.gender,
     birthYear: body.birthYear,
     yearPillar: body.yearPillar,
@@ -241,7 +253,19 @@ app.post('/api/analyze', async (req, res) => {
     if (!apiBaseUrl || !apiKey || !modelName) return res.status(400).json({ error: 'MISSING_CUSTOM_API_CONFIG' });
   }
 
-  const userPrompt = String(body.userPrompt || '').trim() || buildUserPrompt({ ...input, gender: input.gender });
+  // 预计算生命周期骨架 (Skeleton)
+  let skeletonData = null;
+  try {
+    skeletonData = calculateLifeTimeline(input);
+  } catch (err) {
+    console.error('骨架计算失败:', err);
+    return res.status(500).json({
+      error: 'SKELETON_CALC_FAILED',
+      message: '流年骨架计算失败，请检查输入数据'
+    });
+  }
+
+  const userPrompt = String(body.userPrompt || '').trim() || buildUserPrompt({ ...input, gender: input.gender }, skeletonData);
 
   // 构建要尝试的模型列表（主模型 + 降级模型）
   const modelsToTry = [modelName];
@@ -601,6 +625,342 @@ app.get('/api/content/search', (req, res) => {
   const cases = caseStmt.all(searchPattern, searchPattern, parseInt(limit));
 
   return res.json({ articles, cases });
+});
+
+// ============ Share API ============
+
+// POST /api/share/reward - Record and reward sharing
+app.post('/api/share/reward', requireAuth(JWT_SECRET), (req, res) => {
+  const { platform, analysisId } = req.body;
+
+  // Validate platform
+  if (!['twitter', 'telegram', 'wechat'].includes(platform)) {
+    return res.status(400).json({ error: 'INVALID_PLATFORM' });
+  }
+
+  // Get current user
+  const user = getUserById(req.auth.sub);
+  if (!user) {
+    return res.status(401).json({ error: 'USER_NOT_FOUND' });
+  }
+
+  // Create share reward record (trust-based system - no restrictions)
+  const shareId = nanoid();
+  const pointsRewarded = 300;
+
+  try {
+    createShareReward({
+      id: shareId,
+      userId: user.id,
+      platform: platform,
+      analysisId: analysisId || null,
+      pointsRewarded: pointsRewarded,
+      currentPoints: user.points,
+      ipAddress: req.ip,
+    });
+
+    // Log the event
+    logEvent('info', '分享奖励', {
+      platform,
+      analysisId,
+      pointsRewarded,
+      shareId
+    }, user.id, req.ip);
+
+    // Get updated user points
+    const updatedUser = getUserById(user.id);
+
+    return res.json({
+      success: true,
+      pointsRewarded: pointsRewarded,
+      newPointsBalance: updatedUser.points
+    });
+
+  } catch (error) {
+    console.error('分享奖励创建失败:', error);
+    return res.status(500).json({ error: 'INTERNAL_ERROR' });
+  }
+});
+
+// GET /api/share/history - Get user's share history
+app.get('/api/share/history', requireAuth(JWT_SECRET), (req, res) => {
+  const limit = Math.min(parseInt(req.query.limit) || 20, 100);
+  const offset = Math.max(parseInt(req.query.offset) || 0, 0);
+
+  try {
+    const shareRewards = getUserShareRewards(req.auth.sub, limit, offset);
+
+    return res.json({
+      items: shareRewards.map(reward => ({
+        id: reward.id,
+        platform: reward.platform,
+        analysisId: reward.analysisId,
+        pointsRewarded: reward.pointsRewarded,
+        sharedAt: reward.sharedAt
+      }))
+    });
+
+  } catch (error) {
+    console.error('获取分享历史失败:', error);
+    return res.status(500).json({ error: 'INTERNAL_ERROR' });
+  }
+});
+
+// GET /api/profiles - Get user's profiles (for share tracking)
+app.get('/api/profiles', requireAuth(JWT_SECRET), (req, res) => {
+  try {
+    const profiles = getUserProfiles(req.auth.sub);
+
+    return res.json({
+      profiles: profiles.map(profile => ({
+        id: profile.id,
+        name: profile.name,
+        gender: profile.gender,
+        birthYear: profile.birthYear,
+        isDefault: profile.isDefault,
+        createdAt: profile.createdAt
+      }))
+    });
+
+  } catch (error) {
+    console.error('获取用户档案失败:', error);
+    return res.status(500).json({ error: 'INTERNAL_ERROR' });
+  }
+});
+
+// ============ Profile Management API ============
+
+// POST /api/profiles - Create a new profile
+app.post('/api/profiles', requireAuth(JWT_SECRET), (req, res) => {
+  const { name, gender, birthYear, yearPillar, monthPillar, dayPillar, hourPillar, startAge, firstDaYun, birthPlace } = req.body;
+
+  // Validate required fields
+  if (!name || !gender || !birthYear) {
+    return res.status(400).json({ error: 'MISSING_REQUIRED_FIELDS', message: 'Name, gender, and birthYear are required' });
+  }
+
+  // Validate gender
+  if (!['male', 'female'].includes(gender)) {
+    return res.status(400).json({ error: 'INVALID_GENDER', message: 'Gender must be male or female' });
+  }
+
+  try {
+    const profileId = nanoid();
+    const profile = createUserProfile({
+      id: profileId,
+      userId: req.auth.sub,
+      name,
+      gender,
+      birthYear,
+      yearPillar,
+      monthPillar,
+      dayPillar,
+      hourPillar,
+      startAge,
+      firstDaYun,
+      birthPlace,
+      isDefault: false,
+    });
+
+    logEvent('info', '创建档案', { profileId, name }, req.auth.sub, req.ip);
+
+    return res.status(201).json({ profile });
+
+  } catch (error) {
+    if (error.message === '用户最多只能创建10个档案') {
+      return res.status(409).json({ error: 'PROFILE_LIMIT_EXCEEDED', message: error.message });
+    }
+    console.error('创建档案失败:', error);
+    return res.status(500).json({ error: 'INTERNAL_ERROR', message: 'Failed to create profile' });
+  }
+});
+
+// GET /api/profiles/:id - Get a specific profile
+app.get('/api/profiles/:id', requireAuth(JWT_SECRET), (req, res) => {
+  const { id } = req.params;
+
+  try {
+    const profile = getUserProfileById(id);
+
+    if (!profile) {
+      return res.status(404).json({ error: 'PROFILE_NOT_FOUND', message: 'Profile not found' });
+    }
+
+    // Check if profile belongs to the authenticated user
+    if (profile.userId !== req.auth.sub) {
+      return res.status(403).json({ error: 'ACCESS_DENIED', message: 'You can only access your own profiles' });
+    }
+
+    return res.json({ profile });
+
+  } catch (error) {
+    console.error('获取档案失败:', error);
+    return res.status(500).json({ error: 'INTERNAL_ERROR', message: 'Failed to fetch profile' });
+  }
+});
+
+// PUT /api/profiles/:id - Update a profile
+app.put('/api/profiles/:id', requireAuth(JWT_SECRET), (req, res) => {
+  const { id } = req.params;
+  const { name, gender, birthYear, yearPillar, monthPillar, dayPillar, hourPillar, startAge, firstDaYun, birthPlace } = req.body;
+
+  try {
+    // First check if profile exists and belongs to user
+    const existingProfile = getUserProfileById(id);
+
+    if (!existingProfile) {
+      return res.status(404).json({ error: 'PROFILE_NOT_FOUND', message: 'Profile not found' });
+    }
+
+    if (existingProfile.userId !== req.auth.sub) {
+      return res.status(403).json({ error: 'ACCESS_DENIED', message: 'You can only update your own profiles' });
+    }
+
+    // Validate gender if provided
+    if (gender && !['male', 'female'].includes(gender)) {
+      return res.status(400).json({ error: 'INVALID_GENDER', message: 'Gender must be male or female' });
+    }
+
+    const updateData = {
+      name,
+      gender,
+      birthYear,
+      yearPillar,
+      monthPillar,
+      dayPillar,
+      hourPillar,
+      startAge,
+      firstDaYun,
+      birthPlace,
+    };
+
+    // Remove undefined fields
+    Object.keys(updateData).forEach(key => updateData[key] === undefined && delete updateData[key]);
+
+    const updatedProfile = updateUserProfile(id, updateData);
+
+    if (!updatedProfile) {
+      return res.status(500).json({ error: 'UPDATE_FAILED', message: 'Failed to update profile' });
+    }
+
+    logEvent('info', '更新档案', { profileId: id, name }, req.auth.sub, req.ip);
+
+    return res.json({ profile: updatedProfile });
+
+  } catch (error) {
+    console.error('更新档案失败:', error);
+    return res.status(500).json({ error: 'INTERNAL_ERROR', message: 'Failed to update profile' });
+  }
+});
+
+// DELETE /api/profiles/:id - Delete a profile
+app.delete('/api/profiles/:id', requireAuth(JWT_SECRET), (req, res) => {
+  const { id } = req.params;
+
+  try {
+    // First check if profile exists and belongs to user
+    const existingProfile = getUserProfileById(id);
+
+    if (!existingProfile) {
+      return res.status(404).json({ error: 'PROFILE_NOT_FOUND', message: 'Profile not found' });
+    }
+
+    if (existingProfile.userId !== req.auth.sub) {
+      return res.status(403).json({ error: 'ACCESS_DENIED', message: 'You can only delete your own profiles' });
+    }
+
+    const success = deleteUserProfile(id);
+
+    if (!success) {
+      return res.status(500).json({ error: 'DELETE_FAILED', message: 'Failed to delete profile' });
+    }
+
+    logEvent('info', '删除档案', { profileId: id, name: existingProfile.name }, req.auth.sub, req.ip);
+
+    return res.json({ success: true });
+
+  } catch (error) {
+    console.error('删除档案失败:', error);
+    return res.status(500).json({ error: 'INTERNAL_ERROR', message: 'Failed to delete profile' });
+  }
+});
+
+// POST /api/profiles/:id/set-default - Set profile as default
+app.post('/api/profiles/:id/set-default', requireAuth(JWT_SECRET), (req, res) => {
+  const { id } = req.params;
+
+  try {
+    // First check if profile exists and belongs to user
+    const existingProfile = getUserProfileById(id);
+
+    if (!existingProfile) {
+      return res.status(404).json({ error: 'PROFILE_NOT_FOUND', message: 'Profile not found' });
+    }
+
+    if (existingProfile.userId !== req.auth.sub) {
+      return res.status(403).json({ error: 'ACCESS_DENIED', message: 'You can only set your own profiles as default' });
+    }
+
+    const success = setDefaultProfile(req.auth.sub, id);
+
+    if (!success) {
+      return res.status(500).json({ error: 'SET_DEFAULT_FAILED', message: 'Failed to set profile as default' });
+    }
+
+    logEvent('info', '设置默认档案', { profileId: id, name: existingProfile.name }, req.auth.sub, req.ip);
+
+    return res.json({ success: true });
+
+  } catch (error) {
+    console.error('设置默认档案失败:', error);
+    return res.status(500).json({ error: 'INTERNAL_ERROR', message: 'Failed to set default profile' });
+  }
+});
+
+// GET /api/preferences - Get user preferences
+app.get('/api/preferences', requireAuth(JWT_SECRET), (req, res) => {
+  try {
+    const preferences = getUserPreferences(req.auth.sub);
+    return res.json({ preferences: preferences || {} });
+
+  } catch (error) {
+    console.error('获取用户偏好失败:', error);
+    return res.status(500).json({ error: 'INTERNAL_ERROR', message: 'Failed to fetch preferences' });
+  }
+});
+
+// PUT /api/preferences - Update user preferences
+app.put('/api/preferences', requireAuth(JWT_SECRET), (req, res) => {
+  const { theme, notificationsEnabled, defaultProfileId } = req.body;
+
+  try {
+    // If defaultProfileId is provided, verify it belongs to the user
+    if (defaultProfileId) {
+      const profile = getUserProfileById(defaultProfileId);
+      if (!profile || profile.userId !== req.auth.sub) {
+        return res.status(400).json({ error: 'INVALID_PROFILE', message: 'Default profile must belong to you' });
+      }
+    }
+
+    const updateData = {
+      theme,
+      notificationsEnabled,
+      defaultProfileId,
+    };
+
+    // Remove undefined fields
+    Object.keys(updateData).forEach(key => updateData[key] === undefined && delete updateData[key]);
+
+    const updatedPreferences = updateUserPreferences(req.auth.sub, updateData);
+
+    logEvent('info', '更新偏好设置', { theme, notificationsEnabled }, req.auth.sub, req.ip);
+
+    return res.json({ preferences: updatedPreferences || {} });
+
+  } catch (error) {
+    console.error('更新用户偏好失败:', error);
+    return res.status(500).json({ error: 'INTERNAL_ERROR', message: 'Failed to update preferences' });
+  }
 });
 
 const __filename = fileURLToPath(import.meta.url);

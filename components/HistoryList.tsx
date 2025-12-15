@@ -81,8 +81,25 @@ const HistoryList: React.FC<HistoryListProps> = ({ onSelect, isLoggedIn }) => {
               const detailRes = await fetch(`/api/history/${item.id}`, { credentials: 'include' });
               if (detailRes.ok) {
                 const detail = await detailRes.json();
-                if (detail.item) {
+                if (detail.item && detail.item.input && detail.item.result) {
                   fullHistory.push(detail.item);
+                } else if (detail.item) {
+                  // If item exists but missing data, try to reconstruct minimal structure
+                  const safeItem = {
+                    ...detail.item,
+                    input: detail.item.input || {
+                      name: '未知用户',
+                      yearPillar: '',
+                      monthPillar: '',
+                      dayPillar: '',
+                      hourPillar: ''
+                    },
+                    result: detail.item.result || {
+                      chartData: [],
+                      analysis: {}
+                    }
+                  };
+                  fullHistory.push(safeItem);
                 }
               }
             } catch {
@@ -188,7 +205,14 @@ const HistoryList: React.FC<HistoryListProps> = ({ onSelect, isLoggedIn }) => {
             {history.map((item) => (
               <button
                 key={item.id}
-                onClick={() => onSelect(item.result, item.input)}
+                onClick={() => {
+                  // Ensure input and result exist before calling onSelect
+                  if (item.result && item.input) {
+                    onSelect(item.result, item.input);
+                  } else {
+                    console.error('History item missing input or result data:', item);
+                  }
+                }}
                 className="w-full px-4 py-3 hover:bg-gray-50 transition-colors text-left flex items-center gap-3 group"
               >
                 <div className="flex-shrink-0 w-10 h-10 bg-gradient-to-br from-indigo-100 to-purple-100 rounded-lg flex items-center justify-center">
@@ -206,7 +230,7 @@ const HistoryList: React.FC<HistoryListProps> = ({ onSelect, isLoggedIn }) => {
                   </div>
                   <div className="text-xs text-gray-500 mt-0.5 flex items-center gap-2">
                     <span>
-                      {item.input?.yearPillar} {item.input?.monthPillar} {item.input?.dayPillar} {item.input?.hourPillar}
+                      {item.input?.yearPillar || '-'} {item.input?.monthPillar || '-'} {item.input?.dayPillar || '-'} {item.input?.hourPillar || '-'}
                     </span>
                     {item.cost > 0 && (
                       <span className="flex items-center gap-1 text-amber-600">

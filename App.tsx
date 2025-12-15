@@ -9,6 +9,7 @@ const KnowledgeHub = lazy(() => import('./pages/KnowledgeHub'));
 const KnowledgeArticle = lazy(() => import('./pages/KnowledgeArticle'));
 const CasesLibrary = lazy(() => import('./pages/CasesLibrary'));
 const CaseDetail = lazy(() => import('./pages/CaseDetail'));
+const DashboardPage = lazy(() => import('./pages/DashboardPage'));
 
 // Loading fallback
 const PageLoadingFallback = () => (
@@ -217,17 +218,21 @@ const App: React.FC = () => {
           if (data.user) {
             setIsLoggedIn(true);
             setUserInfo({ email: data.user.email, points: data.user.points });
+            console.log('User authenticated:', data.user);
           } else {
             setIsLoggedIn(false);
             setUserInfo(null);
+            console.log('No user data found');
           }
         } else {
           setIsLoggedIn(false);
           setUserInfo(null);
+          console.log('Auth check failed:', response.status);
         }
-      } catch {
+      } catch (error) {
         setIsLoggedIn(false);
         setUserInfo(null);
+        console.error('Auth check error:', error);
       }
     };
     checkAuth();
@@ -348,6 +353,33 @@ const App: React.FC = () => {
             element={
               <Suspense fallback={<PageLoadingFallback />}>
                 <CaseDetail />
+              </Suspense>
+            }
+          />
+          {/* Dashboard Routes */}
+          <Route
+            path="/dashboard"
+            element={
+              <Suspense fallback={<PageLoadingFallback />}>
+                <DashboardPage
+                  isLoggedIn={isLoggedIn}
+                  userInfo={userInfo}
+                  onLoginClick={openLoginModal}
+                  onLogout={handleLogout}
+                />
+              </Suspense>
+            }
+          />
+          <Route
+            path="/dashboard/:tab"
+            element={
+              <Suspense fallback={<PageLoadingFallback />}>
+                <DashboardPage
+                  isLoggedIn={isLoggedIn}
+                  userInfo={userInfo}
+                  onLoginClick={openLoginModal}
+                  onLogout={handleLogout}
+                />
               </Suspense>
             }
           />

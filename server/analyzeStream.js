@@ -7,6 +7,7 @@ import {
   logEvent,
 } from './database.js';
 import { BAZI_SYSTEM_INSTRUCTION, buildUserPrompt } from './prompt.js';
+import { calculateLifeTimeline } from './baziCalculator.js';
 
 const DEFAULT_API_BASE_URL = process.env.API_BASE_URL || 'https://ttkk.inping.com/v1';
 const DEFAULT_API_KEY = process.env.API_KEY || 'sk-xl7wmNBKET4xcCdXC47xNlA4I7bPm6NB4SBNQzp8eeJDhLap';
@@ -15,10 +16,10 @@ const DEFAULT_MODEL = process.env.DEFAULT_MODEL || 'gemini-3-pro-preview';
 // 备选模型列表 - 用于并发请求和降级
 const ALL_MODELS = [
   'gemini-3-pro-preview',
-  'grok-4',
+  'grok-4-auto',
   'grok-4-mini-thinking-tahoe',
-  'gemini-2.5-pro',
-  'gpt-4o-mini',
+  'grok-4-1-non-thinking-w-tool',
+  'claude-haiku-4-5-20251001',
 ];
 
 const COST_PER_ANALYSIS = process.env.COST_PER_ANALYSIS ? parseInt(process.env.COST_PER_ANALYSIS, 10) : 50;
@@ -188,6 +189,7 @@ export const handleAnalyzeStream = async (req, res) => {
 
   const input = {
     name: body.name || '',
+    birthPlace: body.birthPlace || '',
     gender: body.gender,
     birthYear: body.birthYear,
     yearPillar: body.yearPillar,
@@ -220,8 +222,6 @@ export const handleAnalyzeStream = async (req, res) => {
     }
   }
 
-  const userPrompt = String(body.userPrompt || '').trim() || buildUserPrompt({ ...input, gender: input.gender });
-
   const inputId = nanoid();
   const startTime = Date.now();
 
@@ -243,6 +243,22 @@ export const handleAnalyzeStream = async (req, res) => {
   const onProgress = (message) => {
     sendSSE(res, 'progress', { message });
   };
+
+  // 预计算生命周期骨架 (Skeleton)
+  let skeletonData = null;
+  try {
+    skeletonData = calculateLifeTimeline(input);
+    onProgress('已生成 100 年流年骨架...');
+  } catch (err) {
+    console.error('骨架计算失败:', err);
+    sendSSE(res, 'error', {
+      error: 'SKELETON_CALC_FAILED',
+      message: '流年骨架计算失败，请检查输入数据'
+    });
+    return res.end();
+  }
+
+  const userPrompt = String(body.userPrompt || '').trim() || buildUserPrompt({ ...input, gender: input.gender }, skeletonData);
 
   let result = null;
   let usedModel = null;
@@ -282,7 +298,7 @@ export const handleAnalyzeStream = async (req, res) => {
     } else {
       // 第二轮：尝试其他模型
       onProgress('第一轮失败，启动第二轮备选模型...');
-      const secondRoundModels = ['gemini-2.5-pro', 'grok-4-mini-thinking-tahoe', 'gpt-4o-mini', 'auto'];
+      const secondRoundModels = ['claude-haiku-4-5-20251001', 'grok-4-1-non-thinking-w-tool', 'grok-4-auto', 'gemini-3-pro-preview'];
       raceResult = await raceModels(secondRoundModels, apiBaseUrl, apiKey, userPrompt, onProgress);
 
       if (raceResult.success) {

@@ -32,6 +32,7 @@ const BaziForm: React.FC<BaziFormProps> = ({ onSubmit, isLoading, isLoggedIn }) 
     }
     return {
       name: '',
+      birthPlace: '',
       gender: Gender.MALE,
       birthYear: '',
       yearPillar: '',
@@ -90,6 +91,7 @@ const BaziForm: React.FC<BaziFormProps> = ({ onSubmit, isLoading, isLoggedIn }) 
   const handleBaziCalculated = (baziData: any) => {
     setFormData((prev) => ({
       ...prev,
+      birthPlace: baziData.birthPlace || prev.birthPlace,
       birthYear: baziData.birthYear,
       yearPillar: baziData.yearPillar,
       monthPillar: baziData.monthPillar,
@@ -414,7 +416,7 @@ const BaziForm: React.FC<BaziFormProps> = ({ onSubmit, isLoading, isLoggedIn }) 
             <button
               type="button"
               onClick={() => {
-                setFormData((prev) => ({ ...prev, useCustomApi: false, modelName: 'gemini-3-pro-preview', apiBaseUrl: 'https://ttkk.inping.com/v1', apiKey: '' }));
+                setFormData((prev) => ({ ...prev, useCustomApi: false, modelName: '', apiBaseUrl: '', apiKey: '' }));
                 setFormErrors({});
               }}
               className={`flex-1 px-3 py-2 rounded-lg text-xs font-bold border transition ${!formData.useCustomApi ? 'bg-black text-white border-black' : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-100'}`}
