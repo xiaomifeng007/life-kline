@@ -17,7 +17,7 @@ const ALL_MODELS = [
   'gemini-3-pro-preview',
   'grok-4',
   'grok-4-mini-thinking-tahoe',
-  'gemini-2.5-flash',
+  'gemini-2.5-pro',
   'gpt-4o-mini',
 ];
 
@@ -282,7 +282,7 @@ export const handleAnalyzeStream = async (req, res) => {
     } else {
       // 第二轮：尝试其他模型
       onProgress('第一轮失败，启动第二轮备选模型...');
-      const secondRoundModels = ['gemini-2.5-flash', 'grok-4-mini-thinking-tahoe', 'gpt-4o-mini'];
+      const secondRoundModels = ['gemini-2.5-pro', 'grok-4-mini-thinking-tahoe', 'gpt-4o-mini', 'auto'];
       raceResult = await raceModels(secondRoundModels, apiBaseUrl, apiKey, userPrompt, onProgress);
 
       if (raceResult.success) {

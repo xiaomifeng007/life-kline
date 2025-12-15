@@ -93,6 +93,42 @@ const initDatabase = () => {
     )
   `);
 
+  // 知识文章表
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS knowledge_articles (
+      id TEXT PRIMARY KEY,
+      slug TEXT UNIQUE NOT NULL,
+      title TEXT NOT NULL,
+      category TEXT NOT NULL,
+      level INTEGER DEFAULT 1,
+      tags TEXT,
+      summary TEXT NOT NULL,
+      content TEXT NOT NULL,
+      view_count INTEGER DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT,
+      published INTEGER DEFAULT 1
+    )
+  `);
+
+  // 案例表
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS cases (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      persona TEXT NOT NULL,
+      curve_type TEXT NOT NULL,
+      chart_data TEXT NOT NULL,
+      highlights TEXT,
+      narrative TEXT NOT NULL,
+      tags TEXT,
+      view_count INTEGER DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT,
+      published INTEGER DEFAULT 1
+    )
+  `);
+
   // 创建索引
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
@@ -101,6 +137,9 @@ const initDatabase = () => {
     CREATE INDEX IF NOT EXISTS idx_analyses_user_id ON analyses(user_id);
     CREATE INDEX IF NOT EXISTS idx_analyses_created_at ON analyses(created_at);
     CREATE INDEX IF NOT EXISTS idx_system_logs_created_at ON system_logs(created_at);
+    CREATE INDEX IF NOT EXISTS idx_knowledge_category ON knowledge_articles(category);
+    CREATE INDEX IF NOT EXISTS idx_knowledge_slug ON knowledge_articles(slug);
+    CREATE INDEX IF NOT EXISTS idx_cases_curve_type ON cases(curve_type);
   `);
 
   console.log('✓ 数据库初始化完成');
@@ -460,6 +499,181 @@ export const migrateFromJson = async (jsonDbPath) => {
     console.error('迁移失败:', err);
     return false;
   }
+};
+
+// ============ Knowledge Articles ============
+
+export const createArticle = (articleData) => {
+  const stmt = db.prepare(`
+    INSERT INTO knowledge_articles (
+      id, slug, title, category, level, tags, summary, content,
+      view_count, created_at, updated_at, published
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  const now = new Date().toISOString();
+  stmt.run(
+    articleData.id,
+    articleData.slug,
+    articleData.title,
+    articleData.category,
+    articleData.level || 1,
+    articleData.tags ? JSON.stringify(articleData.tags) : null,
+    articleData.summary,
+    articleData.content,
+    0,
+    now,
+    null,
+    articleData.published !== undefined ? (articleData.published ? 1 : 0) : 1
+  );
+
+  return { ...articleData, createdAt: now };
+};
+
+export const getArticleBySlug = (slug) => {
+  const stmt = db.prepare('SELECT * FROM knowledge_articles WHERE slug = ? AND published = 1');
+  const row = stmt.get(slug);
+  if (!row) return null;
+  return {
+    id: row.id,
+    slug: row.slug,
+    title: row.title,
+    category: row.category,
+    level: row.level,
+    tags: row.tags ? JSON.parse(row.tags) : [],
+    summary: row.summary,
+    content: row.content,
+    viewCount: row.view_count,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+};
+
+export const getArticles = (category, limit = 20, offset = 0) => {
+  let sql = 'SELECT * FROM knowledge_articles WHERE published = 1';
+  const params = [];
+
+  if (category) {
+    sql += ' AND category = ?';
+    params.push(category);
+  }
+
+  sql += ' ORDER BY created_at DESC LIMIT ? OFFSET ?';
+  params.push(limit, offset);
+
+  const stmt = db.prepare(sql);
+  return stmt.all(...params).map(row => ({
+    id: row.id,
+    slug: row.slug,
+    title: row.title,
+    category: row.category,
+    level: row.level,
+    tags: row.tags ? JSON.parse(row.tags) : [],
+    summary: row.summary,
+    viewCount: row.view_count,
+    createdAt: row.created_at,
+  }));
+};
+
+export const incrementArticleView = (slug) => {
+  const stmt = db.prepare('UPDATE knowledge_articles SET view_count = view_count + 1 WHERE slug = ?');
+  stmt.run(slug);
+};
+
+export const searchArticles = (query, limit = 10) => {
+  const searchPattern = `%${query}%`;
+  const stmt = db.prepare(`
+    SELECT id, slug, title, category, summary
+    FROM knowledge_articles
+    WHERE published = 1 AND (title LIKE ? OR summary LIKE ?)
+    LIMIT ?
+  `);
+  return stmt.all(searchPattern, searchPattern, limit).map(row => ({
+    id: row.id,
+    slug: row.slug,
+    title: row.title,
+    category: row.category,
+    summary: row.summary,
+  }));
+};
+
+// ============ Cases ============
+
+export const createCase = (caseData) => {
+  const stmt = db.prepare(`
+    INSERT INTO cases (
+      id, title, persona, curve_type, chart_data, highlights, narrative,
+      tags, view_count, created_at, updated_at, published
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  const now = new Date().toISOString();
+  stmt.run(
+    caseData.id,
+    caseData.title,
+    caseData.persona,
+    caseData.curveType,
+    JSON.stringify(caseData.chartData),
+    caseData.highlights ? JSON.stringify(caseData.highlights) : null,
+    caseData.narrative,
+    caseData.tags ? JSON.stringify(caseData.tags) : null,
+    0,
+    now,
+    null,
+    caseData.published !== undefined ? (caseData.published ? 1 : 0) : 1
+  );
+
+  return { ...caseData, createdAt: now };
+};
+
+export const getCaseById = (id) => {
+  const stmt = db.prepare('SELECT * FROM cases WHERE id = ? AND published = 1');
+  const row = stmt.get(id);
+  if (!row) return null;
+  return {
+    id: row.id,
+    title: row.title,
+    persona: row.persona,
+    curveType: row.curve_type,
+    chartData: JSON.parse(row.chart_data),
+    highlights: row.highlights ? JSON.parse(row.highlights) : [],
+    narrative: row.narrative,
+    tags: row.tags ? JSON.parse(row.tags) : [],
+    viewCount: row.view_count,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+};
+
+export const getCases = (curveType, limit = 20, offset = 0) => {
+  let sql = 'SELECT * FROM cases WHERE published = 1';
+  const params = [];
+
+  if (curveType) {
+    sql += ' AND curve_type = ?';
+    params.push(curveType);
+  }
+
+  sql += ' ORDER BY created_at DESC LIMIT ? OFFSET ?';
+  params.push(limit, offset);
+
+  const stmt = db.prepare(sql);
+  return stmt.all(...params).map(row => ({
+    id: row.id,
+    title: row.title,
+    persona: row.persona,
+    curveType: row.curve_type,
+    chartData: JSON.parse(row.chart_data),
+    highlights: row.highlights ? JSON.parse(row.highlights) : [],
+    tags: row.tags ? JSON.parse(row.tags) : [],
+    viewCount: row.view_count,
+    createdAt: row.created_at,
+  }));
+};
+
+export const incrementCaseView = (id) => {
+  const stmt = db.prepare('UPDATE cases SET view_count = view_count + 1 WHERE id = ?');
+  stmt.run(id);
 };
 
 // 导出数据库实例（用于高级操作）

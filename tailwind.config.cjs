@@ -1,7 +1,46 @@
 module.exports = {
-  content: ['./index.html', './index.tsx', './App.tsx', './components/**/*.{ts,tsx}'],
+  content: ['./index.html', './index.tsx', './App.tsx', './components/**/*.{ts,tsx}', './pages/**/*.{ts,tsx}'],
   theme: {
-    extend: {},
+    extend: {
+      // 布局宽度
+      width: {
+        'sidebar': '280px',
+        'main': '680px',
+        'right': '360px',
+      },
+      maxWidth: {
+        'main': '680px',
+      },
+      // 自定义颜色
+      colors: {
+        'telegram': '#0088cc',
+        'twitter': '#1da1f2',
+      },
+      // 自定义动画
+      animation: {
+        'fade-in': 'fadeIn 0.3s ease-out',
+        'slide-up': 'slideUp 0.3s ease-out',
+        'slide-in-right': 'slideInRight 0.3s ease-out',
+      },
+      keyframes: {
+        fadeIn: {
+          '0%': { opacity: '0' },
+          '100%': { opacity: '1' },
+        },
+        slideUp: {
+          '0%': { opacity: '0', transform: 'translateY(10px)' },
+          '100%': { opacity: '1', transform: 'translateY(0)' },
+        },
+        slideInRight: {
+          '0%': { opacity: '0', transform: 'translateX(20px)' },
+          '100%': { opacity: '1', transform: 'translateX(0)' },
+        },
+      },
+      // 字体
+      fontFamily: {
+        'serif-sc': ['"Noto Serif SC"', 'serif'],
+      },
+    },
   },
   plugins: [],
 };

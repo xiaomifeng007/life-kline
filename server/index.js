@@ -25,6 +25,16 @@ import {
   getSystemLogs,
   migrateFromJson,
   nowIso,
+  createArticle,
+  getArticleBySlug,
+  getArticles,
+  incrementArticleView,
+  searchArticles,
+  createCase,
+  getCaseById,
+  getCases,
+  incrementCaseView,
+  getDb,
 } from './database.js';
 import { hashPassword, verifyPassword, signToken, requireAuth, getTokenFromReq, verifyToken } from './auth.js';
 import { BAZI_SYSTEM_INSTRUCTION, buildUserPrompt } from './prompt.js';
@@ -41,7 +51,7 @@ const DEFAULT_MODEL = process.env.DEFAULT_MODEL || 'gemini-3-pro-preview';
 
 // 模型降级列表：当主模型失败时依次尝试
 const FALLBACK_MODELS = [
-  'gemini-2.5-flash',
+  'gemini-2.5-pro',
 ];
 
 const FREE_INIT_POINTS = process.env.FREE_INIT_POINTS ? parseInt(process.env.FREE_INIT_POINTS, 10) : 1000;
@@ -525,6 +535,72 @@ app.post('/api/analyze', async (req, res) => {
   }
 
   return res.json({ result, user, cost, isGuest });
+});
+
+// ============ Content API ============
+
+// 文章列表
+app.get('/api/content/knowledge', (req, res) => {
+  const { category, limit = 20, offset = 0 } = req.query;
+  const articles = getArticles(category || null, parseInt(limit), parseInt(offset));
+  return res.json({ items: articles, total: articles.length });
+});
+
+// 文章详情
+app.get('/api/content/knowledge/:slug', (req, res) => {
+  const article = getArticleBySlug(req.params.slug);
+  if (!article) {
+    return res.status(404).json({ error: 'ARTICLE_NOT_FOUND' });
+  }
+  incrementArticleView(req.params.slug);
+  return res.json({ article });
+});
+
+// 案例列表
+app.get('/api/content/cases', (req, res) => {
+  const { curveType, limit = 20, offset = 0 } = req.query;
+  const cases = getCases(curveType || null, parseInt(limit), parseInt(offset));
+  return res.json({ items: cases, total: cases.length });
+});
+
+// 案例详情
+app.get('/api/content/cases/:id', (req, res) => {
+  const caseItem = getCaseById(req.params.id);
+  if (!caseItem) {
+    return res.status(404).json({ error: 'CASE_NOT_FOUND' });
+  }
+  incrementCaseView(req.params.id);
+  return res.json({ case: caseItem });
+});
+
+// 搜索
+app.get('/api/content/search', (req, res) => {
+  const { q, limit = 10 } = req.query;
+  if (!q || q.length < 2) {
+    return res.status(400).json({ error: 'QUERY_TOO_SHORT' });
+  }
+
+  // 搜索文章
+  const searchPattern = `%${q}%`;
+  const db = getDb();
+  const articleStmt = db.prepare(`
+    SELECT id, slug, title, category, summary
+    FROM knowledge_articles
+    WHERE published = 1 AND (title LIKE ? OR summary LIKE ?)
+    LIMIT ?
+  `);
+  const articles = articleStmt.all(searchPattern, searchPattern, parseInt(limit));
+
+  // 搜索案例
+  const caseStmt = db.prepare(`
+    SELECT id, title, persona, curve_type
+    FROM cases
+    WHERE published = 1 AND (title LIKE ? OR narrative LIKE ?)
+    LIMIT ?
+  `);
+  const cases = caseStmt.all(searchPattern, searchPattern, parseInt(limit));
+
+  return res.json({ articles, cases });
 });
 
 const __filename = fileURLToPath(import.meta.url);
