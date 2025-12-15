@@ -62,9 +62,12 @@ const Header: React.FC<HeaderProps> = ({
   return (
     <header className="w-full bg-white border-b border-gray-200 py-4 sticky top-0 z-50 no-print">
       <div className="max-w-7xl mx-auto px-4 flex items-center justify-between">
-        {/* Logo */}
-        <NavLink to="/" className="flex items-center hover:opacity-80 transition-opacity">
+        {/* Logo with Pro Badge */}
+        <NavLink to="/" className="flex items-center gap-2 hover:opacity-80 transition-opacity">
           <img src="/logo-full.png" alt="人生K线" className="h-10 w-auto" />
+          <span className="px-2.5 py-0.5 text-xs font-bold bg-gradient-to-r from-amber-400 to-orange-500 text-white rounded-full shadow-sm">
+            Pro
+          </span>
         </NavLink>
 
         {/* Navigation & Actions */}

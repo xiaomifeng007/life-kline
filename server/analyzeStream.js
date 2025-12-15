@@ -269,7 +269,7 @@ export const handleAnalyzeStream = async (req, res) => {
 
     for (let attempt = 1; attempt <= 3; attempt++) {
       onProgress(`尝试第 ${attempt} 次...`);
-      const response = await makeModelRequest(modelName, apiBaseUrl, apiKey, userPrompt, 180000);
+      const response = await makeModelRequest(modelName, apiBaseUrl, apiKey, userPrompt, 60000);
 
       if (response.success) {
         result = response.data;
@@ -279,8 +279,8 @@ export const handleAnalyzeStream = async (req, res) => {
       } else {
         onProgress(`✗ 第 ${attempt} 次失败: ${response.error}`);
         if (attempt < 3) {
-          onProgress('等待3秒后重试...');
-          await new Promise(r => setTimeout(r, 3000));
+          onProgress('等待1秒后重试...');
+          await new Promise(r => setTimeout(r, 1000));
         }
       }
     }
@@ -312,7 +312,7 @@ export const handleAnalyzeStream = async (req, res) => {
       onProgress('并发请求全部失败，尝试逐个请求...');
       for (const model of ALL_MODELS) {
         onProgress(`最后尝试: ${model}...`);
-        const response = await makeModelRequest(model, apiBaseUrl, apiKey, userPrompt, 120000);
+        const response = await makeModelRequest(model, apiBaseUrl, apiKey, userPrompt, 45000);
         if (response.success) {
           result = response.data;
           usedModel = model;

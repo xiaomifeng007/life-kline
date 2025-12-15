@@ -1,12 +1,15 @@
-import React, { useState, useMemo, useEffect, lazy, Suspense, useCallback } from 'react';
+import React, { useState, useMemo, useEffect, lazy, Suspense, useCallback, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import BaziForm from '../components/BaziForm';
-import { UserInput, LifeDestinyResult, AgentType, AgentStatus } from '../types';
+import { UserInput, LifeDestinyResult, AgentType, AgentStatus, Gender } from '../types';
 import { generateLifeAnalysis, generateParallelAnalysis, ParallelAnalysisCallbacks } from '../services/geminiService';
 import { API_STATUS } from '../constants';
-import { AlertCircle, Download, Printer, Trophy, Loader2, BookOpen, Users, CheckCircle, Clock, Zap, RefreshCw } from 'lucide-react';
+import { AlertCircle, Download, Printer, Trophy, Loader2, BookOpen, Users, CheckCircle, Clock, Zap, RefreshCw, Eye } from 'lucide-react';
 import SEO from '../components/SEO';
 import SharePanel from '../components/share/SharePanel';
+import PartialResultsModal from '../components/PartialResultsModal';
+import BaziSavePrompt from '../components/BaziSavePrompt';
+import SaveProfileDialog from '../components/SaveProfileDialog';
 
 // Lazy load heavy components
 const LifeKLineChart = lazy(() => import('../components/LifeKLineChart'));
@@ -71,7 +74,8 @@ const ParallelAnalysisProgress: React.FC<{
   agentStatuses: Record<AgentType, AgentStatus>;
   progressMessage: string;
   fromCache: boolean;
-}> = ({ agentStatuses, progressMessage, fromCache }) => {
+  onShowPartialResults?: () => void;
+}> = ({ agentStatuses, progressMessage, fromCache, onShowPartialResults }) => {
   const agentNames: Record<AgentType, string> = {
     core: '核心命理',
     kline: 'K线数据',
@@ -82,6 +86,8 @@ const ParallelAnalysisProgress: React.FC<{
 
   const completedCount = Object.values(agentStatuses).filter(s => s.status === 'completed').length;
   const totalAgents = Object.keys(agentStatuses).length;
+  const hasCompletedAgents = completedCount > 0;
+  const isKlineStillRunning = agentStatuses.kline.status === 'running' || agentStatuses.kline.status === 'pending';
 
   return (
     <div className="w-full max-w-2xl mx-auto">
@@ -118,6 +124,22 @@ const ParallelAnalysisProgress: React.FC<{
           ))}
         </div>
 
+        {/* Partial results button */}
+        {hasCompletedAgents && isKlineStillRunning && onShowPartialResults && (
+          <div className="mb-4">
+            <button
+              onClick={onShowPartialResults}
+              className="w-full flex items-center justify-center gap-2 px-4 py-3 bg-gradient-to-r from-green-500 to-emerald-500 text-white rounded-lg hover:from-green-600 hover:to-emerald-600 transition-all font-medium shadow-sm"
+            >
+              <Eye className="w-4 h-4" />
+              <span>查看已有结果 ({completedCount}个模块已完成)</span>
+            </button>
+            <p className="text-xs text-gray-500 text-center mt-2">
+              K线数据仍在生成中，您可以先查看其他已完成的分析结果
+            </p>
+          </div>
+        )}
+
         {/* Progress message */}
         {progressMessage && (
           <div className="text-center text-sm text-gray-600 bg-gray-50 rounded-lg p-2">
@@ -141,6 +163,15 @@ const ParallelAnalysisProgress: React.FC<{
 // Local history storage
 const HISTORY_STORAGE_KEY = 'lifekline_history';
 const MAX_LOCAL_HISTORY = 10;
+const PROFILES_STORAGE_KEY = 'lifekline_profiles';
+const MAX_PROFILES = 10;
+
+// Profile interface
+interface UserProfile extends UserInput {
+  id: string;
+  isDefault: boolean;
+  createdAt: string;
+}
 
 const saveLocalHistory = (input: UserInput, result: LifeDestinyResult) => {
   try {
@@ -157,6 +188,82 @@ const saveLocalHistory = (input: UserInput, result: LifeDestinyResult) => {
     localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(updated));
   } catch (e) {
     console.error('Failed to save history:', e);
+  }
+};
+
+// Load existing profiles from localStorage
+const loadProfiles = (): UserProfile[] => {
+  try {
+    if (typeof window !== 'undefined') {
+      const saved = localStorage.getItem(PROFILES_STORAGE_KEY);
+      if (saved) {
+        return JSON.parse(saved);
+      }
+    }
+  } catch (e) {
+    console.error('Failed to load profiles:', e);
+  }
+  return [];
+};
+
+// Save profile to localStorage
+const saveProfile = (profileData: {
+  name: string;
+  gender: Gender;
+  birthYear: string;
+  yearPillar: string;
+  monthPillar: string;
+  dayPillar: string;
+  hourPillar: string;
+  startAge?: string;
+  firstDaYun?: string;
+}): UserProfile | null => {
+  try {
+    const profiles = loadProfiles();
+
+    // Check limit
+    if (profiles.length >= MAX_PROFILES) {
+      throw new Error('档案数量已达上限(10个)，请先删除其他档案');
+    }
+
+    const newProfile: UserProfile = {
+      id: `profile_${Date.now()}`,
+      name: profileData.name,
+      gender: profileData.gender,
+      birthYear: profileData.birthYear,
+      birthPlace: '',
+      yearPillar: profileData.yearPillar,
+      monthPillar: profileData.monthPillar,
+      dayPillar: profileData.dayPillar,
+      hourPillar: profileData.hourPillar,
+      startAge: profileData.startAge || '',
+      firstDaYun: profileData.firstDaYun || '',
+      modelName: '',
+      apiBaseUrl: '',
+      apiKey: '',
+      useCustomApi: false,
+      isDefault: profiles.length === 0, // First profile is default
+      createdAt: new Date().toISOString(),
+    };
+
+    const updated = [...profiles, newProfile];
+    localStorage.setItem(PROFILES_STORAGE_KEY, JSON.stringify(updated));
+
+    // Also set as current profile
+    localStorage.setItem('lifekline_current_profile', JSON.stringify({
+      id: newProfile.id,
+      name: newProfile.name,
+      gender: newProfile.gender,
+      yearPillar: newProfile.yearPillar,
+      monthPillar: newProfile.monthPillar,
+      dayPillar: newProfile.dayPillar,
+      hourPillar: newProfile.hourPillar,
+    }));
+
+    return newProfile;
+  } catch (e) {
+    console.error('Failed to save profile:', e);
+    throw e;
   }
 };
 
@@ -184,7 +291,37 @@ const HomePage: React.FC<HomePageProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [userName, setUserName] = useState<string>('');
   const [currentInput, setCurrentInput] = useState<UserInput | null>(null);
-  const [showSharePanel, setShowSharePanel] = useState(false);
+  const resultRef = useRef<HTMLDivElement>(null);
+
+  // Wake Lock state
+  const wakeLockRef = useRef<any>(null);
+
+  // Wake Lock functions
+  const requestWakeLock = useCallback(async () => {
+    try {
+      if ('wakeLock' in navigator) {
+        wakeLockRef.current = await (navigator as any).wakeLock.request('screen');
+        console.log('Wake Lock activated');
+      }
+    } catch (err) {
+      console.log('Wake Lock not supported or denied:', err);
+    }
+  }, []);
+
+  const releaseWakeLock = useCallback(() => {
+    if (wakeLockRef.current) {
+      wakeLockRef.current.release();
+      wakeLockRef.current = null;
+      console.log('Wake Lock released');
+    }
+  }, []);
+
+  // Release wake lock on component unmount
+  useEffect(() => {
+    return () => {
+      releaseWakeLock();
+    };
+  }, [releaseWakeLock]);
 
   // Parallel analysis state
   const [agentStatuses, setAgentStatuses] = useState<Record<AgentType, AgentStatus>>({
@@ -196,6 +333,12 @@ const HomePage: React.FC<HomePageProps> = ({
   });
   const [progressMessage, setProgressMessage] = useState<string>('');
   const [fromCache, setFromCache] = useState(false);
+  const [showPartialResults, setShowPartialResults] = useState(false);
+
+  // Save profile state
+  const [showSavePrompt, setShowSavePrompt] = useState(false);
+  const [showSaveDialog, setShowSaveDialog] = useState(false);
+  const [savePromptDismissed, setSavePromptDismissed] = useState(false);
 
   // Reset agent statuses
   const resetAgentStatuses = useCallback(() => {
@@ -216,6 +359,79 @@ const HomePage: React.FC<HomePageProps> = ({
     setUserName(historyInput.name || '');
     setCurrentInput(historyInput);
     setError(null);
+    // Don't show save prompt for history items
+    setSavePromptDismissed(true);
+  };
+
+  // Show save prompt when analysis completes
+  useEffect(() => {
+    if (result && currentInput && !savePromptDismissed) {
+      // Check if bazi is complete and not already saved
+      const isBaziComplete = currentInput.yearPillar && currentInput.monthPillar && currentInput.dayPillar && currentInput.hourPillar;
+      if (isBaziComplete) {
+        // Small delay to let user see the result first
+        const timer = setTimeout(() => setShowSavePrompt(true), 1000);
+        return () => clearTimeout(timer);
+      }
+    }
+  }, [result, currentInput, savePromptDismissed]);
+
+  // Handle save profile
+  const handleSaveProfile = async (profileName: string) => {
+    if (!currentInput) {
+      throw new Error('没有可保存的八字信息');
+    }
+
+    try {
+      saveProfile({
+        name: profileName,
+        gender: currentInput.gender,
+        birthYear: currentInput.birthYear,
+        yearPillar: currentInput.yearPillar,
+        monthPillar: currentInput.monthPillar,
+        dayPillar: currentInput.dayPillar,
+        hourPillar: currentInput.hourPillar,
+        startAge: currentInput.startAge,
+        firstDaYun: currentInput.firstDaYun,
+      });
+
+      // Also save to server if logged in
+      if (isLoggedIn) {
+        try {
+          await fetch('/api/profiles', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'include',
+            body: JSON.stringify({
+              name: profileName,
+              gender: currentInput.gender === Gender.MALE ? 'male' : 'female',
+              birthYear: parseInt(currentInput.birthYear, 10),
+              yearPillar: currentInput.yearPillar,
+              monthPillar: currentInput.monthPillar,
+              dayPillar: currentInput.dayPillar,
+              hourPillar: currentInput.hourPillar,
+              startAge: currentInput.startAge ? parseInt(currentInput.startAge, 10) : null,
+              firstDaYun: currentInput.firstDaYun || null,
+            }),
+          });
+        } catch (apiErr) {
+          console.warn('Failed to save profile to server:', apiErr);
+          // Still success since local save worked
+        }
+      }
+
+      // Hide prompts
+      setShowSavePrompt(false);
+      setSavePromptDismissed(true);
+    } catch (err: any) {
+      throw err;
+    }
+  };
+
+  // Dismiss save prompt
+  const handleDismissSavePrompt = () => {
+    setShowSavePrompt(false);
+    setSavePromptDismissed(true);
   };
 
   const handleFormSubmit = async (data: UserInput) => {
@@ -231,6 +447,13 @@ const HomePage: React.FC<HomePageProps> = ({
     setUserName(data.name || '');
     setCurrentInput(data);
     resetAgentStatuses();
+
+    // Reset save prompt state for new analysis
+    setShowSavePrompt(false);
+    setSavePromptDismissed(false);
+
+    // Request wake lock to prevent screen sleep during analysis
+    await requestWakeLock();
 
     // Define callbacks for parallel analysis
     const callbacks: ParallelAnalysisCallbacks = {
@@ -290,6 +513,8 @@ const HomePage: React.FC<HomePageProps> = ({
       }
     } finally {
       setLoading(false);
+      // Release wake lock when analysis completes
+      releaseWakeLock();
     }
   };
 
@@ -488,20 +713,6 @@ const HomePage: React.FC<HomePageProps> = ({
         url="/"
       />
 
-      {/* Guest banner */}
-      {isGuest && result && !isLoggedIn && (
-        <div className="fixed top-16 left-0 right-0 z-40 bg-gradient-to-r from-amber-500 to-orange-500 text-white py-2 px-4 text-center text-sm font-medium no-print">
-          <span>You're in free trial mode - </span>
-          <button
-            onClick={openRegisterModal}
-            className="underline font-bold hover:text-yellow-200"
-          >
-            Register
-          </button>
-          <span> to save results and get more analysis credits</span>
-        </div>
-      )}
-
       <div className="w-full max-w-7xl mx-auto px-4 py-8 md:py-12 flex flex-col gap-12">
 
         {/* If no result, show intro and form */}
@@ -530,6 +741,7 @@ const HomePage: React.FC<HomePageProps> = ({
                 agentStatuses={agentStatuses}
                 progressMessage={progressMessage}
                 fromCache={fromCache}
+                onShowPartialResults={() => setShowPartialResults(true)}
               />
             )}
 
@@ -567,7 +779,7 @@ const HomePage: React.FC<HomePageProps> = ({
 
         {/* Results View */}
         {result && (
-          <div className="animate-fade-in space-y-12">
+          <div ref={resultRef} className="animate-fade-in space-y-12">
 
             {/* 失败提示和重试按钮 */}
             {(hasFailedAgents || hasEmptyKLine) && !loading && (
@@ -592,6 +804,18 @@ const HomePage: React.FC<HomePageProps> = ({
               </div>
             )}
 
+            {/* Save Profile Prompt */}
+            {showSavePrompt && !loading && (
+              <BaziSavePrompt
+                isVisible={showSavePrompt}
+                onSave={() => {
+                  setShowSavePrompt(false);
+                  setShowSaveDialog(true);
+                }}
+                onDismiss={handleDismissSavePrompt}
+              />
+            )}
+
             <div className="flex flex-col md:flex-row justify-between items-end md:items-center border-b border-gray-200 pb-4 gap-4">
                <div className="flex items-center gap-3">
                  <h2 className="text-2xl font-bold font-serif-sc text-gray-800">
@@ -606,6 +830,15 @@ const HomePage: React.FC<HomePageProps> = ({
                </div>
 
                <div className="flex gap-3 no-print">
+                 <SharePanel
+                   userName={userName}
+                   resultRef={resultRef}
+                   shareUrl={shareUrl}
+                   onShareSuccess={(points) => {
+                     // Handle share success, refresh user info if needed
+                     refreshUserInfo();
+                   }}
+                 />
                  <button
                    onClick={handlePrint}
                    className="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white border border-indigo-600 rounded-lg hover:bg-indigo-700 transition-all font-medium text-sm shadow-sm"
@@ -619,12 +852,6 @@ const HomePage: React.FC<HomePageProps> = ({
                  >
                    <Download className="w-4 h-4" />
                    保存网页
-                 </button>
-                 <button
-                   onClick={() => setShowSharePanel(true)}
-                   className="flex items-center gap-2 px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-all font-medium text-sm shadow-sm"
-                 >
-                   分享结果
                  </button>
                  <button
                    onClick={() => setResult(null)}
@@ -712,16 +939,28 @@ const HomePage: React.FC<HomePageProps> = ({
         )}
       </div>
 
-      {/* Share Panel Modal */}
-      {showSharePanel && result && (
-        <SharePanel
-          title={`${userName ? userName + '的' : ''}人生K线分析结果`}
-          description={`人生巅峰年份：${peakYearItem?.year}年，评分${peakYearItem?.high}`}
-          url={shareUrl}
-          targetElementId="result-chart-section"
-          onClose={() => setShowSharePanel(false)}
-        />
-      )}
+      {/* Partial Results Modal */}
+      <PartialResultsModal
+        isOpen={showPartialResults}
+        onClose={() => setShowPartialResults(false)}
+        agentStatuses={agentStatuses}
+        result={result}
+      />
+
+      {/* Save Profile Dialog */}
+      <SaveProfileDialog
+        isOpen={showSaveDialog}
+        onClose={() => setShowSaveDialog(false)}
+        onSave={handleSaveProfile}
+        baziInfo={{
+          yearPillar: currentInput?.yearPillar || '',
+          monthPillar: currentInput?.monthPillar || '',
+          dayPillar: currentInput?.dayPillar || '',
+          hourPillar: currentInput?.hourPillar || '',
+          birthYear: currentInput?.birthYear || '',
+          gender: currentInput?.gender === Gender.MALE ? 'Male' : 'Female',
+        }}
+      />
     </>
   );
 };

@@ -157,3 +157,51 @@ export interface UserProfile extends UserInput {
   isDefault: boolean;
   createdAt: string;
 }
+
+// === Celebrity Case Types ===
+
+export type CelebrityCategory =
+  | 'sudden_downfall'    // 巨星陨落与意外
+  | 'rising_power'       // 逆袭与实力爆发
+  | 'corporate_fate'     // 商业帝国运势
+  | 'ai_tech'            // AI纪元与科技新贵
+  | 'crypto_macro';      // 虚拟资产与宏观
+
+export interface CelebrityCase {
+  id: string;
+  name: string;
+  nameCn: string;
+  category: CelebrityCategory;
+  categoryCn: string;
+  birthDate: string;
+  birthLocation: { city: string; lat: number; lng: number };
+  description: string;
+  tags: string[];
+  yearPillar: string;
+  monthPillar: string;
+  dayPillar: string;
+  hourPillar: string;
+  chartData: KLinePoint[];
+  highlights: CaseHighlight[];
+  hotnessScore: number;
+  viewCount: number;
+}
+
+export interface CaseHighlight {
+  age: number;
+  year: number;
+  type: 'peak' | 'trough' | 'transition' | 'event';
+  note: string;
+  baziExplanation?: string;
+}
+
+export interface BaziSimilarity {
+  overallScore: number;
+  yearPillarMatch: number;
+  monthPillarMatch: number;
+  dayPillarMatch: number;
+  hourPillarMatch: number;
+  elementBalance: number;
+  dayMasterRelation: string;
+  insights: string[];
+}

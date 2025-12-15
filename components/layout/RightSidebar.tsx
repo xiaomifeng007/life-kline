@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Calendar, TrendingUp, Star, ChevronRight } from 'lucide-react';
 import { CTACard } from '../widgets/CTACard';
@@ -6,6 +6,9 @@ import { UserCard } from '../widgets/UserCard';
 import { TrendingCard } from '../widgets/TrendingCard';
 import { CommunityCard } from '../widgets/CommunityCard';
 import { DailyFortuneCard } from '../fortune/DailyFortuneCard';
+import { ProfileInfo } from '../fortune/ProfileQuickSwitch';
+
+const PROFILES_STORAGE_KEY = 'lifekline_profiles';
 
 interface UserProfile {
   id: string;
@@ -241,42 +244,99 @@ const RightSidebar: React.FC<RightSidebarProps> = ({
 }) => {
   const navigate = useNavigate();
   const [currentProfile, setCurrentProfile] = useState<UserProfile | null>(null);
+  const [allProfiles, setAllProfiles] = useState<ProfileInfo[]>([]);
+
+  // Load all profiles from localStorage
+  const loadProfiles = useCallback(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const saved = localStorage.getItem(PROFILES_STORAGE_KEY);
+        if (saved) {
+          const profiles = JSON.parse(saved);
+          // Convert to ProfileInfo format
+          const profileInfos: ProfileInfo[] = profiles.map((p: UserProfile) => ({
+            id: p.id,
+            name: p.name,
+            yearPillar: p.yearPillar || '',
+            monthPillar: p.monthPillar || '',
+            dayPillar: p.dayPillar || '',
+            hourPillar: p.hourPillar || '',
+          }));
+          setAllProfiles(profileInfos);
+        }
+      } catch {
+        setAllProfiles([]);
+      }
+    }
+  }, []);
 
   // Load current profile from localStorage
-  useEffect(() => {
-    const loadProfile = () => {
-      if (typeof window !== 'undefined') {
-        const saved = localStorage.getItem('lifekline_current_profile');
-        if (saved) {
-          try {
-            setCurrentProfile(JSON.parse(saved));
-          } catch {
-            setCurrentProfile(null);
-          }
+  const loadCurrentProfile = useCallback(() => {
+    if (typeof window !== 'undefined') {
+      const saved = localStorage.getItem('lifekline_current_profile');
+      if (saved) {
+        try {
+          setCurrentProfile(JSON.parse(saved));
+        } catch {
+          setCurrentProfile(null);
         }
       }
-    };
+    }
+  }, []);
 
-    loadProfile();
+  useEffect(() => {
+    loadProfiles();
+    loadCurrentProfile();
 
     // Listen for storage changes (profile selection in other components)
     const handleStorageChange = (e: StorageEvent) => {
       if (e.key === 'lifekline_current_profile') {
-        loadProfile();
+        loadCurrentProfile();
+      } else if (e.key === PROFILES_STORAGE_KEY) {
+        loadProfiles();
       }
     };
 
     window.addEventListener('storage', handleStorageChange);
 
     // Also listen for custom event within same tab
-    const handleProfileChange = () => loadProfile();
+    const handleProfileChange = () => {
+      loadCurrentProfile();
+      loadProfiles();
+    };
     window.addEventListener('profileChanged', handleProfileChange);
 
     return () => {
       window.removeEventListener('storage', handleStorageChange);
       window.removeEventListener('profileChanged', handleProfileChange);
     };
-  }, []);
+  }, [loadProfiles, loadCurrentProfile]);
+
+  // Handle profile change
+  const handleProfileChange = useCallback((profileId: string) => {
+    const profile = allProfiles.find(p => p.id === profileId);
+    if (profile) {
+      const fullProfile: UserProfile = {
+        id: profile.id,
+        name: profile.name,
+        gender: '',
+        birthYear: 0,
+        yearPillar: profile.yearPillar,
+        monthPillar: profile.monthPillar,
+        dayPillar: profile.dayPillar,
+        hourPillar: profile.hourPillar,
+      };
+      setCurrentProfile(fullProfile);
+      localStorage.setItem('lifekline_current_profile', JSON.stringify(fullProfile));
+      // Dispatch custom event for other components in same tab
+      window.dispatchEvent(new Event('profileChanged'));
+    }
+  }, [allProfiles]);
+
+  // Handle manage profiles click
+  const handleManageProfiles = useCallback(() => {
+    navigate('/dashboard?tab=profiles');
+  }, [navigate]);
 
   // Sample trending data
   const trendingCases = [
@@ -314,6 +374,9 @@ const RightSidebar: React.FC<RightSidebarProps> = ({
       {/* Daily Fortune Card - Priority 1 */}
       <DailyFortuneCard
         profileId={currentProfile?.id || null}
+        profiles={allProfiles}
+        onProfileChange={handleProfileChange}
+        onManageProfiles={handleManageProfiles}
         isLoggedIn={isLoggedIn}
         userPoints={userInfo?.points || 0}
         onViewDetail={handleViewDailyFortuneDetail}

@@ -1,13 +1,15 @@
 /**
- * 并行分析器 - 5个Agent同时工作
+ * 并行分析器 - 6个Agent同时工作
  * 实现渐进式SSE推送，用户感知到的等待时间 = 最快Agent的返回时间
+ * K线分为过去(出生到今年)和未来(今年到100岁)两个并行请求，提升生成速度
  */
 import fetch from 'node-fetch';
 import { nanoid } from 'nanoid';
 import {
   AGENT_PROMPTS,
   AGENT_CORE_PROMPT,
-  AGENT_KLINE_PROMPT,
+  AGENT_KLINE_PAST_PROMPT,
+  AGENT_KLINE_FUTURE_PROMPT,
   AGENT_CAREER_PROMPT,
   AGENT_MARRIAGE_PROMPT,
   AGENT_CRYPTO_PROMPT,
@@ -20,9 +22,10 @@ const DEFAULT_API_KEY = process.env.API_KEY || 'sk-xl7wmNBKET4xcCdXC47xNlA4I7bPm
 // 为不同Agent分配最适合的模型
 const AGENT_MODEL_ASSIGNMENT = {
   core: 'claude-sonnet-4-20250514',       // 核心命理 - 逻辑推理强
-  kline: 'gemini-3-pro-preview',          // K线生成 - 数据结构化强
+  kline_past: 'gemini-3-pro-preview',     // 过去K线 - 数据结构化强
+  kline_future: 'gemini-3-pro-preview',   // 未来K线 - 数据结构化强
   career: 'grok-4-auto',                  // 事业财富 - 综合能力
-  marriage: 'claude-haiku-4-5-20251001',  // 婚姻健康 - 快速响应
+  marriage: 'grok-4',                     // 婚姻健康 - 快速响应
   crypto: 'grok-4',                       // 币圈分析 - 币圈知识丰富
 };
 
@@ -46,7 +49,7 @@ export const sendSSE = (res, event, data) => {
 /**
  * 单个Agent请求
  */
-const makeAgentRequest = async (agentType, model, apiBaseUrl, apiKey, systemPrompt, userPrompt, timeoutMs = 120000) => {
+const makeAgentRequest = async (agentType, model, apiBaseUrl, apiKey, systemPrompt, userPrompt, timeoutMs = 60000) => {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -134,7 +137,7 @@ const makeAgentRequest = async (agentType, model, apiBaseUrl, apiKey, systemProm
 /**
  * 带重试的Agent请求
  */
-const makeAgentRequestWithRetry = async (agentType, apiBaseUrl, apiKey, systemPrompt, userPrompt, maxRetries = 2) => {
+const makeAgentRequestWithRetry = async (agentType, apiBaseUrl, apiKey, systemPrompt, userPrompt, maxRetries = 1) => {
   const primaryModel = AGENT_MODEL_ASSIGNMENT[agentType] || 'gemini-3-pro-preview';
   const modelsToTry = [primaryModel, ...FALLBACK_MODELS.filter(m => m !== primaryModel)];
 
@@ -150,7 +153,7 @@ const makeAgentRequestWithRetry = async (agentType, apiBaseUrl, apiKey, systemPr
         console.warn(`[Agent:${agentType}] 模型 ${model} 失败，尝试备用模型...`);
       } else {
         // 等待后重试
-        await new Promise(r => setTimeout(r, 2000));
+        await new Promise(r => setTimeout(r, 1000));
       }
     }
   }
@@ -191,16 +194,34 @@ const buildAgentUserPrompt = (input, skeletonData, agentType) => {
 `;
 
   // 根据Agent类型添加特定信息
+  const currentYear = new Date().getFullYear();
+  const birthYear = parseInt(input.birthYear, 10);
+  const currentAge = currentYear - birthYear + 1;
+
   switch (agentType) {
-    case 'kline':
-      // K线需要完整的100年时间线
-      const fullTimelineStr = JSON.stringify(skeletonData.timeline.map(t => ({
+    case 'kline_past': {
+      // 过去K线：从出生到今年
+      const pastTimeline = skeletonData.timeline.filter(t => t.year <= currentYear);
+      const pastTimelineStr = JSON.stringify(pastTimeline.map(t => ({
         a: t.age,
         y: t.year,
         gz: t.ganZhi,
         dy: t.daYun
       })));
-      return baseInfo + `\n【待填充的100年时间轴】\n${fullTimelineStr}`;
+      return baseInfo + `\n【当前年份】${currentYear}年（${currentAge}岁）\n【待填充的过去时间轴（出生到今年）】\n${pastTimelineStr}`;
+    }
+
+    case 'kline_future': {
+      // 未来K线：从今年到100岁
+      const futureTimeline = skeletonData.timeline.filter(t => t.year >= currentYear);
+      const futureTimelineStr = JSON.stringify(futureTimeline.map(t => ({
+        a: t.age,
+        y: t.year,
+        gz: t.ganZhi,
+        dy: t.daYun
+      })));
+      return baseInfo + `\n【当前年份】${currentYear}年（${currentAge}岁）\n【待填充的未来时间轴（今年到100岁）】\n${futureTimelineStr}`;
+    }
 
     case 'core':
       return baseInfo + `\n【前30年时间轴参考】\n${timelineStr}\n\n请深度分析此八字的核心命理结构。`;
@@ -212,7 +233,6 @@ const buildAgentUserPrompt = (input, skeletonData, agentType) => {
       return baseInfo + `\n请专注分析此八字的婚姻感情和健康状况。`;
 
     case 'crypto':
-      const currentYear = new Date().getFullYear();
       return baseInfo + `\n当前年份：${currentYear}\n请专注分析此八字的币圈交易运势和投机潜力。`;
 
     default:
@@ -221,7 +241,7 @@ const buildAgentUserPrompt = (input, skeletonData, agentType) => {
 };
 
 /**
- * 并行执行5个Agent分析
+ * 并行执行6个Agent分析
  * @param {object} input - 用户输入
  * @param {object} skeletonData - 时间线骨架
  * @param {object} res - SSE响应对象
@@ -233,10 +253,11 @@ export const runParallelAgents = async (input, skeletonData, res, onProgress) =>
 
   const agents = [
     { type: 'core', prompt: AGENT_CORE_PROMPT, priority: 1 },
-    { type: 'kline', prompt: AGENT_KLINE_PROMPT, priority: 2 },
-    { type: 'career', prompt: AGENT_CAREER_PROMPT, priority: 3 },
-    { type: 'marriage', prompt: AGENT_MARRIAGE_PROMPT, priority: 4 },
-    { type: 'crypto', prompt: AGENT_CRYPTO_PROMPT, priority: 5 },
+    { type: 'kline_past', prompt: AGENT_KLINE_PAST_PROMPT, priority: 2 },
+    { type: 'kline_future', prompt: AGENT_KLINE_FUTURE_PROMPT, priority: 3 },
+    { type: 'career', prompt: AGENT_CAREER_PROMPT, priority: 4 },
+    { type: 'marriage', prompt: AGENT_MARRIAGE_PROMPT, priority: 5 },
+    { type: 'crypto', prompt: AGENT_CRYPTO_PROMPT, priority: 6 },
   ];
 
   onProgress(`启动 ${agents.length} 个专业Agent并行分析...`);
@@ -304,16 +325,85 @@ export const runParallelAgents = async (input, skeletonData, res, onProgress) =>
  * @param {object} skeletonData - 时间线骨架数据（用于K线降级）
  */
 export const mergeAgentResults = (agentResults, skeletonData = null) => {
-  const { core, kline, career, marriage, crypto } = agentResults;
+  const { core, kline_past, kline_future, career, marriage, crypto } = agentResults;
 
-  // K线数据：优先使用AI生成，失败时使用降级算法
+  // K线数据：合并过去和未来的K线数据
   let chartPoints = [];
-  if (kline?.chartPoints?.length > 0) {
-    chartPoints = kline.chartPoints;
+  const currentYear = new Date().getFullYear();
+
+  // 获取过去K线数据
+  const pastPoints = kline_past?.chartPoints || [];
+  // 获取未来K线数据
+  const futurePoints = kline_future?.chartPoints || [];
+
+  // 检查两个K线Agent是否都有数据
+  const hasPastData = pastPoints.length > 0;
+  const hasFutureData = futurePoints.length > 0;
+
+  if (hasPastData && hasFutureData) {
+    // 最佳情况：两段K线数据都有，正常合并
+    const allPoints = [...pastPoints];
+
+    // 未来K线避免重复年份
+    for (const point of futurePoints) {
+      if (!allPoints.some(p => p.year === point.year && p.age === point.age)) {
+        allPoints.push(point);
+      }
+    }
+
+    chartPoints = allPoints.sort((a, b) => a.age - b.age);
+    console.log(`[mergeAgentResults] K线完整合并: 过去${pastPoints.length}年 + 未来${futurePoints.length}年 = 总${chartPoints.length}年`);
+
+  } else if (hasPastData || hasFutureData) {
+    // 部分数据：只有一段K线数据，使用fallback补全缺失部分
+    console.warn(`[mergeAgentResults] K线数据不完整: 过去=${pastPoints.length}年, 未来=${futurePoints.length}年，使用fallback补全`);
+
+    if (skeletonData) {
+      const fallbackPoints = generateFallbackKLine(skeletonData);
+      const existingYears = new Set([
+        ...pastPoints.map(p => p.year),
+        ...futurePoints.map(p => p.year)
+      ]);
+
+      // 合并已有数据
+      const allPoints = [...pastPoints, ...futurePoints];
+
+      // 用fallback填补缺失的年份
+      for (const point of fallbackPoints) {
+        if (!existingYears.has(point.year)) {
+          allPoints.push(point);
+        }
+      }
+
+      chartPoints = allPoints.sort((a, b) => a.age - b.age);
+      console.log(`[mergeAgentResults] K线混合合并: AI数据${pastPoints.length + futurePoints.length}年 + Fallback补全 = 总${chartPoints.length}年`);
+    } else {
+      // 无skeleton数据，只能用现有数据
+      chartPoints = [...pastPoints, ...futurePoints].sort((a, b) => a.age - b.age);
+      console.warn(`[mergeAgentResults] 无skeleton数据，仅使用部分K线: ${chartPoints.length}年`);
+    }
+
   } else if (skeletonData) {
-    console.log('[mergeAgentResults] K线Agent失败，使用降级算法生成K线数据');
+    // 两段K线都失败，完全使用降级算法
+    console.log('[mergeAgentResults] K线Agent全部失败，使用完整降级算法生成K线数据');
     chartPoints = generateFallbackKLine(skeletonData);
   }
+
+  // 最终数据验证：确保数据点数量足够（至少50年）
+  const MIN_CHART_POINTS = 50;
+  if (chartPoints.length < MIN_CHART_POINTS && skeletonData) {
+    console.warn(`[mergeAgentResults] K线数据不足(${chartPoints.length}点 < ${MIN_CHART_POINTS}点)，使用完整fallback替换`);
+    chartPoints = generateFallbackKLine(skeletonData);
+    console.log(`[mergeAgentResults] Fallback生成完成: ${chartPoints.length}年`);
+  }
+
+  // 合并过去和未来的关键事件
+  const pastEvents = kline_past?.pastEvents || core?.pastEvents || [];
+  const futureEvents = kline_future?.futureEvents || core?.futureEvents || [];
+  const keyYears = [
+    ...(kline_past?.keyYears || []),
+    ...(kline_future?.keyYears || [])
+  ].sort((a, b) => a.year - b.year);
 
   return {
     // 基础信息
@@ -372,8 +462,9 @@ export const mergeAgentResults = (agentResults, skeletonData = null) => {
     // 重点日期和事件
     keyDatesThisYear: core?.keyDatesThisYear || [],
     keyDatesThisMonth: core?.keyDatesThisMonth || [],
-    pastEvents: kline?.pastEvents || core?.pastEvents || [],
-    futureEvents: kline?.futureEvents || core?.futureEvents || [],
+    pastEvents: pastEvents,
+    futureEvents: futureEvents,
+    keyYears: keyYears,
   };
 };
 

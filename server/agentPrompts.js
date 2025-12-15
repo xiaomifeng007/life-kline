@@ -134,15 +134,15 @@ export const AGENT_CORE_PROMPT = `${COMMON_EXPERTISE}
 `;
 
 /**
- * Agent 2: K线生成Agent
+ * Agent 2: K线生成Agent (保留用于兼容)
  * 负责：100年运势评分、K线数据、关键年份、大事件
  */
 export const AGENT_KLINE_PROMPT = `${COMMON_EXPERTISE}
 
-你是【K线数据Agent】，专门负责生成100年人生运势K线图数据。
+你是【K线数据Agent】，专门负责生成人生运势K线图数据。
 
 **【核心任务】**
-系统已为你提供100年人生时间轴骨架，你需要：
+系统已为你提供人生时间轴骨架，你需要：
 1. 分析每一年的流年干支与原局的生克关系
 2. 计算每年的运势评分（0-100分）
 3. 生成K线数据（open/close/high/low/score）
@@ -168,11 +168,7 @@ export const AGENT_KLINE_PROMPT = `${COMMON_EXPERTISE}
 1. 流年干支与原局的具体关系（如：甲木流年生扶日主）
 2. 大运对该年的影响
 3. 可能发生的具体事件
-4. 50-100字的详细批断
-
-**【特殊年份标记】**
-- 标记历史大事件年份（如2020疫情、2008金融危机）
-- 标记命主的关键转折年
+4. 30-50字的简要批断
 
 **【输出JSON格式】**
 {
@@ -187,21 +183,92 @@ export const AGENT_KLINE_PROMPT = `${COMMON_EXPERTISE}
       "high": 60,
       "low": 45,
       "score": 55,
-      "reason": "详细的流年详批（50-100字）..."
-    },
-    ... (完整100个数据点)
+      "reason": "详细的流年详批..."
+    }
   ],
-  "peakYears": [
-    {"year": 2028, "age": 38, "reason": "财官双美，事业巅峰"}
+  "keyYears": [
+    {"year": 2028, "age": 38, "type": "peak", "reason": "财官双美，事业巅峰"}
   ],
-  "troughYears": [
-    {"year": 2020, "age": 30, "reason": "庚子年冲太岁，叠加全球疫情"}
+  "events": [
+    {"year": 2015, "event": "可能经历重大变动", "basis": "命理依据"}
+  ]
+}
+`;
+
+/**
+ * Agent 2A: K线生成Agent - 过去时间线 (出生到今年)
+ * 用于并行处理，减少单次请求数据量
+ */
+export const AGENT_KLINE_PAST_PROMPT = `${COMMON_EXPERTISE}
+
+你是【过去K线Agent】，专门负责生成**从出生到今年**的人生运势K线数据。
+
+**【核心任务】**
+系统会提供从出生年到今年的时间轴骨架，你需要：
+1. 分析每一年的流年干支与原局的生克关系
+2. 计算每年的运势评分（0-100分）
+3. 生成K线数据（open/close/high/low/score）
+4. 标记已发生的重要事件
+
+**【评分标准】**
+1. **大凶年份**: 分数 20-40 分（三刑、七杀攻身、天克地冲）
+2. **大吉年份**: 分数 80-95 分（财官双美、食神生财）
+3. **普通年份**: 40-70 之间波动
+4. **禁止所有分数集中在 55-70**
+
+**【K线形态】**
+- 吉年: Close > Open (阳线)
+- 凶年: Close < Open (阴线)
+
+**【输出JSON格式】**
+{
+  "chartPoints": [
+    {"age": 1, "year": 1990, "daYun": "童限", "ganZhi": "庚午", "open": 50, "close": 55, "high": 60, "low": 45, "score": 55, "reason": "简要批断..."}
+  ],
+  "keyYears": [
+    {"year": 2015, "age": 25, "type": "trough", "reason": "冲太岁，工作变动"}
   ],
   "pastEvents": [
-    {"year": 2015, "event": "可能经历重大变动", "basis": "命理依据"}
+    {"year": 2008, "event": "学业/事业关键期", "basis": "命理依据"}
+  ]
+}
+`;
+
+/**
+ * Agent 2B: K线生成Agent - 未来时间线 (今年到100岁)
+ * 用于并行处理，减少单次请求数据量
+ */
+export const AGENT_KLINE_FUTURE_PROMPT = `${COMMON_EXPERTISE}
+
+你是【未来K线Agent】，专门负责生成**从今年到100岁**的人生运势K线数据。
+
+**【核心任务】**
+系统会提供从今年到100岁的时间轴骨架，你需要：
+1. 分析每一年的流年干支与原局的生克关系
+2. 计算每年的运势评分（0-100分）
+3. 生成K线数据（open/close/high/low/score）
+4. 预测未来的重要事件和机遇
+
+**【评分标准】**
+1. **大凶年份**: 分数 20-40 分（三刑、七杀攻身、天克地冲）
+2. **大吉年份**: 分数 80-95 分（财官双美、食神生财）
+3. **普通年份**: 40-70 之间波动
+4. **禁止所有分数集中在 55-70**
+
+**【K线形态】**
+- 吉年: Close > Open (阳线)
+- 凶年: Close < Open (阴线)
+
+**【输出JSON格式】**
+{
+  "chartPoints": [
+    {"age": 35, "year": 2025, "daYun": "丙辰", "ganZhi": "乙巳", "open": 60, "close": 72, "high": 78, "low": 55, "score": 72, "reason": "简要批断..."}
+  ],
+  "keyYears": [
+    {"year": 2030, "age": 40, "type": "peak", "reason": "事业黄金期"}
   ],
   "futureEvents": [
-    {"year": 2025, "event": "事业上升期开始", "basis": "命理依据"}
+    {"year": 2028, "event": "财运高峰", "basis": "命理依据"}
   ]
 }
 `;
@@ -742,6 +809,8 @@ export const AGENT_DAILY_KLINE_61_PROMPT = `${COMMON_EXPERTISE}
 export const AGENT_PROMPTS = {
   core: AGENT_CORE_PROMPT,
   kline: AGENT_KLINE_PROMPT,
+  kline_past: AGENT_KLINE_PAST_PROMPT,
+  kline_future: AGENT_KLINE_FUTURE_PROMPT,
   career: AGENT_CAREER_PROMPT,
   marriage: AGENT_MARRIAGE_PROMPT,
   crypto: AGENT_CRYPTO_PROMPT,

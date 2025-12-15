@@ -129,6 +129,33 @@ const initDatabase = () => {
     )
   `);
 
+  // 名人案例表（命理加强版）
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS celebrity_cases (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      name_cn TEXT NOT NULL,
+      category TEXT NOT NULL,
+      category_cn TEXT NOT NULL,
+      birth_date TEXT NOT NULL,
+      birth_location_city TEXT,
+      birth_location_lat REAL,
+      birth_location_lng REAL,
+      description TEXT NOT NULL,
+      tags TEXT,
+      year_pillar TEXT,
+      month_pillar TEXT,
+      day_pillar TEXT,
+      hour_pillar TEXT,
+      chart_data TEXT,
+      highlights TEXT,
+      hotness_score INTEGER DEFAULT 0,
+      view_count INTEGER DEFAULT 0,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      published INTEGER DEFAULT 1
+    )
+  `);
+
   // 用户档案表（存储每个用户的多个八字档案，最多10个）
   db.exec(`
     CREATE TABLE IF NOT EXISTS user_profiles (
@@ -278,6 +305,18 @@ const initDatabase = () => {
     )
   `);
 
+  // 点券兑换表
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS vouchers (
+      id TEXT PRIMARY KEY,
+      points INTEGER NOT NULL,
+      created_at TEXT NOT NULL,
+      used_at TEXT,
+      used_by TEXT,
+      FOREIGN KEY (used_by) REFERENCES users(id)
+    )
+  `);
+
   // 创建索引
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
@@ -289,6 +328,8 @@ const initDatabase = () => {
     CREATE INDEX IF NOT EXISTS idx_knowledge_category ON knowledge_articles(category);
     CREATE INDEX IF NOT EXISTS idx_knowledge_slug ON knowledge_articles(slug);
     CREATE INDEX IF NOT EXISTS idx_cases_curve_type ON cases(curve_type);
+    CREATE INDEX IF NOT EXISTS idx_celebrity_cases_category ON celebrity_cases(category);
+    CREATE INDEX IF NOT EXISTS idx_celebrity_cases_hotness ON celebrity_cases(hotness_score);
 
     -- 新表索引
     CREATE INDEX IF NOT EXISTS idx_user_profiles_user_id ON user_profiles(user_id);
@@ -848,6 +889,143 @@ export const incrementCaseView = (id) => {
   stmt.run(id);
 };
 
+// ============ Celebrity Cases ============
+
+// 创建名人案例
+export const createCelebrityCase = (caseData) => {
+  const stmt = db.prepare(`
+    INSERT OR REPLACE INTO celebrity_cases (
+      id, name, name_cn, category, category_cn, birth_date, birth_location_city,
+      birth_location_lat, birth_location_lng, description, tags, year_pillar,
+      month_pillar, day_pillar, hour_pillar, chart_data, highlights,
+      hotness_score, view_count, created_at, published
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  const now = new Date().toISOString();
+  stmt.run(
+    caseData.id,
+    caseData.name,
+    caseData.name_cn,
+    caseData.category,
+    caseData.category_cn,
+    caseData.birth_date,
+    caseData.birth_location_city || null,
+    caseData.birth_location_lat || null,
+    caseData.birth_location_lng || null,
+    caseData.description,
+    caseData.tags ? JSON.stringify(caseData.tags) : null,
+    caseData.year_pillar || null,
+    caseData.month_pillar || null,
+    caseData.day_pillar || null,
+    caseData.hour_pillar || null,
+    caseData.chart_data ? JSON.stringify(caseData.chart_data) : null,
+    caseData.highlights ? JSON.stringify(caseData.highlights) : null,
+    caseData.hotness_score || 0,
+    caseData.view_count || 0,
+    now,
+    caseData.published !== undefined ? (caseData.published ? 1 : 0) : 1
+  );
+
+  return { ...caseData, createdAt: now };
+};
+
+// 获取名人案例列表
+export const getCelebrityCases = (category = null, limit = 20, offset = 0) => {
+  let sql = 'SELECT * FROM celebrity_cases WHERE published = 1';
+  const params = [];
+
+  if (category) {
+    sql += ' AND category = ?';
+    params.push(category);
+  }
+
+  sql += ' ORDER BY hotness_score DESC, view_count DESC LIMIT ? OFFSET ?';
+  params.push(limit, offset);
+
+  const stmt = db.prepare(sql);
+  return stmt.all(...params).map(row => ({
+    id: row.id,
+    name: row.name,
+    name_cn: row.name_cn,
+    category: row.category,
+    category_cn: row.category_cn,
+    birth_date: row.birth_date,
+    birth_location_city: row.birth_location_city,
+    birth_location_lat: row.birth_location_lat,
+    birth_location_lng: row.birth_location_lng,
+    description: row.description,
+    tags: row.tags ? JSON.parse(row.tags) : [],
+    year_pillar: row.year_pillar,
+    month_pillar: row.month_pillar,
+    day_pillar: row.day_pillar,
+    hour_pillar: row.hour_pillar,
+    chart_data: row.chart_data ? JSON.parse(row.chart_data) : null,
+    highlights: row.highlights ? JSON.parse(row.highlights) : [],
+    hotness_score: row.hotness_score,
+    view_count: row.view_count,
+    createdAt: row.created_at,
+  }));
+};
+
+// 获取热门名人案例
+export const getTrendingCelebrityCases = (limit = 10) => {
+  const stmt = db.prepare(`
+    SELECT * FROM celebrity_cases
+    WHERE published = 1
+    ORDER BY hotness_score DESC, view_count DESC
+    LIMIT ?
+  `);
+
+  return stmt.all(limit).map(row => ({
+    id: row.id,
+    name: row.name,
+    name_cn: row.name_cn,
+    category: row.category,
+    category_cn: row.category_cn,
+    description: row.description,
+    tags: row.tags ? JSON.parse(row.tags) : [],
+    hotness_score: row.hotness_score,
+    view_count: row.view_count,
+  }));
+};
+
+// 根据ID获取名人案例
+export const getCelebrityCaseById = (id) => {
+  const stmt = db.prepare('SELECT * FROM celebrity_cases WHERE id = ? AND published = 1');
+  const row = stmt.get(id);
+  if (!row) return null;
+
+  return {
+    id: row.id,
+    name: row.name,
+    name_cn: row.name_cn,
+    category: row.category,
+    category_cn: row.category_cn,
+    birth_date: row.birth_date,
+    birth_location_city: row.birth_location_city,
+    birth_location_lat: row.birth_location_lat,
+    birth_location_lng: row.birth_location_lng,
+    description: row.description,
+    tags: row.tags ? JSON.parse(row.tags) : [],
+    year_pillar: row.year_pillar,
+    month_pillar: row.month_pillar,
+    day_pillar: row.day_pillar,
+    hour_pillar: row.hour_pillar,
+    chart_data: row.chart_data ? JSON.parse(row.chart_data) : null,
+    highlights: row.highlights ? JSON.parse(row.highlights) : [],
+    hotness_score: row.hotness_score,
+    view_count: row.view_count,
+    createdAt: row.created_at,
+  };
+};
+
+// 增加名人案例浏览次数
+export const incrementCelebrityCaseView = (id) => {
+  const stmt = db.prepare('UPDATE celebrity_cases SET view_count = view_count + 1 WHERE id = ?');
+  stmt.run(id);
+};
+
 // ============ User Profiles ============
 
 // 创建用户档案
@@ -1389,4 +1567,87 @@ export const cleanAllExpiredCache = () => {
   totalCleaned += stmt4.run(now).changes;
 
   return totalCleaned;
+};
+
+// ============ 点券兑换 ============
+
+// 生成兑换码 (8位大写字母+数字)
+const generateVoucherCode = () => {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // 排除容易混淆的字符
+  let code = '';
+  for (let i = 0; i < 8; i++) {
+    code += chars.charAt(Math.floor(Math.random() * chars.length));
+  }
+  return code;
+};
+
+// 创建兑换码
+export const createVoucher = (points) => {
+  const code = generateVoucherCode();
+  const now = new Date().toISOString();
+
+  const stmt = db.prepare(`
+    INSERT INTO vouchers (id, points, created_at)
+    VALUES (?, ?, ?)
+  `);
+
+  stmt.run(code, points, now);
+
+  return { code, points, createdAt: now };
+};
+
+// 查询兑换码
+export const getVoucher = (code) => {
+  const stmt = db.prepare('SELECT * FROM vouchers WHERE id = ?');
+  const row = stmt.get(code.toUpperCase());
+
+  if (!row) return null;
+
+  return {
+    code: row.id,
+    points: row.points,
+    createdAt: row.created_at,
+    usedAt: row.used_at,
+    usedBy: row.used_by,
+  };
+};
+
+// 兑换点券
+export const redeemVoucher = (code, userId) => {
+  const voucher = getVoucher(code);
+
+  if (!voucher) {
+    return { success: false, error: 'INVALID_CODE', message: '无效的兑换码' };
+  }
+
+  if (voucher.usedAt) {
+    return { success: false, error: 'ALREADY_USED', message: '该兑换码已被使用' };
+  }
+
+  // 获取用户当前积分
+  const user = getUserById(userId);
+  if (!user) {
+    return { success: false, error: 'USER_NOT_FOUND', message: '用户不存在' };
+  }
+
+  const newBalance = user.points + voucher.points;
+  const now = new Date().toISOString();
+
+  // 使用事务更新
+  const updateVoucher = db.prepare('UPDATE vouchers SET used_at = ?, used_by = ? WHERE id = ?');
+  const updateUser = db.prepare('UPDATE users SET points = ?, updated_at = ? WHERE id = ?');
+
+  const transaction = db.transaction(() => {
+    updateVoucher.run(now, userId, code.toUpperCase());
+    updateUser.run(newBalance, now, userId);
+  });
+
+  transaction();
+
+  return {
+    success: true,
+    points: voucher.points,
+    newBalance,
+    message: `成功兑换 ${voucher.points} 点券`,
+  };
 };

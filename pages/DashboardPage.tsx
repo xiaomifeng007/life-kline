@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   User,
   Coins,
@@ -17,7 +17,10 @@ import {
   ChevronRight,
   Loader2,
   RefreshCw,
-  LogOut
+  LogOut,
+  Ticket,
+  Check,
+  X
 } from 'lucide-react';
 import ProfileManager from '../components/profile/ProfileManager';
 import { UserInput, Gender, LifeDestinyResult, HistoryListItem, UserProfile } from '../types';
@@ -55,6 +58,7 @@ const DashboardPage: React.FC<DashboardPageProps> = ({
   onLogout
 }) => {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const [activeTab, setActiveTab] = useState<'overview' | 'profiles' | 'fortune' | 'history'>('overview');
   const [stats, setStats] = useState<DashboardStats>({
     profileCount: 0,
@@ -68,6 +72,52 @@ const DashboardPage: React.FC<DashboardPageProps> = ({
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [animatedPoints, setAnimatedPoints] = useState(0);
+
+  // Voucher redemption states
+  const [voucherCode, setVoucherCode] = useState('');
+  const [isRedeeming, setIsRedeeming] = useState(false);
+  const [redeemResult, setRedeemResult] = useState<{ success: boolean; message: string; points?: number } | null>(null);
+  const [showRedeemInput, setShowRedeemInput] = useState(false);
+
+  // Handle tab from URL
+  useEffect(() => {
+    const tab = searchParams.get('tab');
+    if (tab && ['overview', 'profiles', 'fortune', 'history'].includes(tab)) {
+      setActiveTab(tab as any);
+    }
+  }, [searchParams]);
+
+  // Handle voucher redemption
+  const handleRedeem = async () => {
+    if (!voucherCode.trim()) return;
+
+    setIsRedeeming(true);
+    setRedeemResult(null);
+
+    try {
+      const response = await fetch('/api/voucher/redeem', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ code: voucherCode.trim().toUpperCase() }),
+      });
+
+      const data = await response.json();
+
+      if (response.ok && data.success) {
+        setRedeemResult({ success: true, message: data.message, points: data.points });
+        setVoucherCode('');
+        // Refresh page to update points
+        setTimeout(() => window.location.reload(), 1500);
+      } else {
+        setRedeemResult({ success: false, message: data.message || '兑换失败' });
+      }
+    } catch (err) {
+      setRedeemResult({ success: false, message: '网络错误，请重试' });
+    } finally {
+      setIsRedeeming(false);
+    }
+  };
 
   // Animate points balance on load
   useEffect(() => {
@@ -245,17 +295,78 @@ const DashboardPage: React.FC<DashboardPageProps> = ({
               <div>
                 <div className="flex items-center space-x-2 mb-2">
                   <Coins className="w-6 h-6" />
-                  <span className="text-lg font-medium">Points Balance</span>
+                  <span className="text-lg font-medium">积分余额</span>
                 </div>
                 <div className="text-4xl font-bold">
                   {animatedPoints.toLocaleString()}
                 </div>
-                <p className="text-indigo-100 mt-1">Available for analysis</p>
+                <p className="text-indigo-100 mt-1">可用于分析测算</p>
               </div>
               <div className="text-right">
                 <div className="text-2xl mb-1">🎯</div>
-                <p className="text-sm text-indigo-100">Level {Math.floor((userInfo?.points || 0) / 100) + 1}</p>
+                <p className="text-sm text-indigo-100">等级 {Math.floor((userInfo?.points || 0) / 100) + 1}</p>
               </div>
+            </div>
+
+            {/* Voucher Redemption */}
+            <div className="mt-4 pt-4 border-t border-white/20">
+              {!showRedeemInput ? (
+                <button
+                  onClick={() => setShowRedeemInput(true)}
+                  className="flex items-center gap-2 text-sm text-indigo-100 hover:text-white transition-colors"
+                >
+                  <Ticket className="w-4 h-4" />
+                  <span>兑换点券</span>
+                </button>
+              ) : (
+                <div className="space-y-3">
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={voucherCode}
+                      onChange={(e) => setVoucherCode(e.target.value.toUpperCase())}
+                      onKeyDown={(e) => e.key === 'Enter' && handleRedeem()}
+                      placeholder="输入兑换码"
+                      maxLength={8}
+                      className="flex-1 px-3 py-2 bg-white/10 border border-white/20 rounded-lg text-white placeholder-white/50 focus:outline-none focus:ring-2 focus:ring-white/30 font-mono tracking-wider"
+                    />
+                    <button
+                      onClick={handleRedeem}
+                      disabled={isRedeeming || !voucherCode.trim()}
+                      className="px-4 py-2 bg-white text-indigo-600 rounded-lg font-medium hover:bg-indigo-50 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1"
+                    >
+                      {isRedeeming ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        '兑换'
+                      )}
+                    </button>
+                    <button
+                      onClick={() => {
+                        setShowRedeemInput(false);
+                        setVoucherCode('');
+                        setRedeemResult(null);
+                      }}
+                      className="p-2 text-white/70 hover:text-white transition-colors"
+                    >
+                      <X className="w-5 h-5" />
+                    </button>
+                  </div>
+
+                  {redeemResult && (
+                    <div className={`flex items-center gap-2 text-sm ${
+                      redeemResult.success ? 'text-green-200' : 'text-red-200'
+                    }`}>
+                      {redeemResult.success ? (
+                        <Check className="w-4 h-4" />
+                      ) : (
+                        <X className="w-4 h-4" />
+                      )}
+                      <span>{redeemResult.message}</span>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         </div>

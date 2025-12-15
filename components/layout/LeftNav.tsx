@@ -18,14 +18,19 @@ const LeftNav: React.FC<LeftNavProps> = ({
   const location = useLocation();
   return (
     <div className="flex flex-col h-full p-4">
-      {/* Logo */}
+      {/* Logo with Pro Badge */}
       <NavLink to="/" className="flex items-center gap-3 mb-8 hover:opacity-80 transition-opacity">
         <div className="bg-black text-white p-2 rounded-lg">
           <Sparkles className="w-6 h-6" />
         </div>
         <div>
-          <h1 className="text-xl font-serif-sc font-bold text-gray-900 tracking-wide">人生K线</h1>
-          <p className="text-[10px] text-gray-500 uppercase tracking-widest">Life K-Line</p>
+          <div className="flex items-center gap-2">
+            <h1 className="text-xl font-serif-sc font-bold text-gray-900 tracking-wide">人生K线</h1>
+            <span className="px-2 py-0.5 text-[10px] font-bold bg-gradient-to-r from-amber-400 to-orange-500 text-white rounded-full shadow-sm">
+              Pro
+            </span>
+          </div>
+          <p className="text-[10px] text-gray-500 tracking-wide mt-0.5">命理加强版 | Life Kline Pro</p>
         </div>
       </NavLink>
 

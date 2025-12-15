@@ -10,9 +10,10 @@ import {
   User, MapPin, Clock, Zap, AlertCircle, CheckCircle, Loader2
 } from 'lucide-react';
 import ProgressiveSkeleton from './ProgressiveSkeleton';
+import ResultActions from './ResultActions';
 
 // Agent类型定义
-type AgentType = 'core' | 'kline' | 'career' | 'marriage' | 'crypto';
+type AgentType = 'core' | 'kline_past' | 'kline_future' | 'career' | 'marriage' | 'crypto';
 
 interface AgentStatus {
   status: 'pending' | 'running' | 'completed' | 'failed';
@@ -30,6 +31,12 @@ interface ProgressiveAnalysisResultProps {
   onComplete?: (result: any) => void;
   // 错误回调
   onError?: (error: string) => void;
+  // 用户名称（用于保存档案和下载图片）
+  userName?: string;
+  // 保存档案回调
+  onSaveProfile?: (profileName: string) => Promise<void>;
+  // 分享回调
+  onShare?: () => void;
 }
 
 const ScoreBar = ({ score }: { score: number }) => {
@@ -326,15 +333,22 @@ const ProgressiveAnalysisResult: React.FC<ProgressiveAnalysisResultProps> = ({
   requestData,
   onComplete,
   onError,
+  userName,
+  onSaveProfile,
+  onShare,
 }) => {
   // Agent状态
   const [agentStatuses, setAgentStatuses] = useState<Record<AgentType, AgentStatus>>({
     core: { status: 'pending' },
-    kline: { status: 'pending' },
+    kline_past: { status: 'pending' },
+    kline_future: { status: 'pending' },
     career: { status: 'pending' },
     marriage: { status: 'pending' },
     crypto: { status: 'pending' },
   });
+
+  // K线数据需要分别保存过去和未来
+  const [pastChartData, setPastChartData] = useState<any[]>([]);
 
   // 合并后的分析数据
   const [analysis, setAnalysis] = useState<any>(null);
@@ -385,15 +399,35 @@ const ProgressiveAnalysisResult: React.FC<ProgressiveAnalysisResultProps> = ({
           });
           break;
 
-        case 'kline':
+        case 'kline_past':
+          // 保存过去K线数据
           if (data.chartPoints) {
-            setChartData(data.chartPoints);
+            setPastChartData(data.chartPoints);
+            // 立即合并到chartData
+            setChartData(prevChart => {
+              // 合并过去和现有的未来数据
+              const futurePoints = prevChart.filter(p => !data.chartPoints.some((pp: any) => pp.year === p.year && pp.age === p.age));
+              return [...data.chartPoints, ...futurePoints].sort((a, b) => a.age - b.age);
+            });
           }
           Object.assign(newAnalysis, {
-            pastEvents: data.pastEvents,
-            futureEvents: data.futureEvents,
-            peakYears: data.peakYears,
-            troughYears: data.troughYears,
+            pastEvents: data.pastEvents || newAnalysis.pastEvents,
+          });
+          break;
+
+        case 'kline_future':
+          // 保存未来K线数据并与过去数据合并
+          if (data.chartPoints) {
+            setChartData(prevChart => {
+              // 获取已有的过去数据
+              const existingPastPoints = prevChart.filter(p => !data.chartPoints.some((fp: any) => fp.year === p.year && fp.age === p.age));
+              return [...existingPastPoints, ...data.chartPoints].sort((a, b) => a.age - b.age);
+            });
+          }
+          Object.assign(newAnalysis, {
+            futureEvents: data.futureEvents || newAnalysis.futureEvents,
+            peakYears: data.keyYears?.filter((k: any) => k.type === 'peak') || newAnalysis.peakYears,
+            troughYears: data.keyYears?.filter((k: any) => k.type === 'trough') || newAnalysis.troughYears,
           });
           break;
 
@@ -437,7 +471,8 @@ const ProgressiveAnalysisResult: React.FC<ProgressiveAnalysisResultProps> = ({
     // 初始化所有Agent为running状态
     setAgentStatuses({
       core: { status: 'running' },
-      kline: { status: 'running' },
+      kline_past: { status: 'running' },
+      kline_future: { status: 'running' },
       career: { status: 'running' },
       marriage: { status: 'running' },
       crypto: { status: 'running' },
@@ -545,7 +580,8 @@ const ProgressiveAnalysisResult: React.FC<ProgressiveAnalysisResultProps> = ({
   // Agent名称映射
   const agentNames: Record<AgentType, string> = {
     core: '核心命理',
-    kline: 'K线数据',
+    kline_past: '过去K线',
+    kline_future: '未来K线',
     career: '事业财富',
     marriage: '婚姻健康',
     crypto: '币圈分析',
@@ -553,6 +589,11 @@ const ProgressiveAnalysisResult: React.FC<ProgressiveAnalysisResultProps> = ({
 
   // 检查特定Agent是否完成
   const isAgentComplete = (type: AgentType) => agentStatuses[type].status === 'completed';
+
+  // 检查K线是否完成（过去或未来任意一个完成就算部分完成）
+  const isKlinePartialComplete = () =>
+    agentStatuses.kline_past.status === 'completed' ||
+    agentStatuses.kline_future.status === 'completed';
 
   return (
     <div className="w-full space-y-8 animate-fade-in-up">
@@ -585,6 +626,27 @@ const ProgressiveAnalysisResult: React.FC<ProgressiveAnalysisResultProps> = ({
         )}
       </div>
 
+      {/* Result Actions - Save Profile, Download Image, Share */}
+      {isComplete && analysis?.bazi?.length > 0 && (
+        <div className="flex justify-center">
+          <ResultActions
+            baziInfo={{
+              yearPillar: analysis.bazi[0] || '',
+              monthPillar: analysis.bazi[1] || '',
+              dayPillar: analysis.bazi[2] || '',
+              hourPillar: analysis.bazi[3] || '',
+              birthYear: requestData?.birthYear || '',
+            }}
+            userName={userName}
+            onSaveProfile={onSaveProfile}
+            onShare={onShare}
+            resultElementId="result-chart-section"
+          />
+        </div>
+      )}
+
+      {/* Results Section - Wrapper for image capture */}
+      <div id="result-chart-section">
       {/* Bazi Pillars */}
       {analysis?.bazi?.length > 0 && (
         <div className="flex justify-center gap-2 md:gap-8 bg-gray-900 text-amber-50 p-6 rounded-xl shadow-sm overflow-x-auto animate-fade-in">
@@ -803,6 +865,7 @@ const ProgressiveAnalysisResult: React.FC<ProgressiveAnalysisResultProps> = ({
           )}
         </div>
       )}
+      </div> {/* End of result-chart-section wrapper */}
     </div>
   );
 };

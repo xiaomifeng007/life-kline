@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Star, TrendingUp, TrendingDown, Minus, Sparkles, ChevronRight, Calendar, Zap } from 'lucide-react';
 import { PointsConfirmDialog } from '../PointsConfirmDialog';
+import { ProfileQuickSwitch, ProfileInfo } from './ProfileQuickSwitch';
 
 interface FortuneAspect {
   score: number;
@@ -40,6 +41,9 @@ interface DailyFortuneData {
 
 interface DailyFortuneCardProps {
   profileId: string | null;
+  profiles: ProfileInfo[];
+  onProfileChange: (profileId: string) => void;
+  onManageProfiles: () => void;
   isLoggedIn: boolean;
   userPoints: number;
   onViewDetail: (fortune: DailyFortuneData) => void;
@@ -73,6 +77,9 @@ const ScoreBar: React.FC<{ score: number; className?: string }> = ({ score, clas
 
 export const DailyFortuneCard: React.FC<DailyFortuneCardProps> = ({
   profileId,
+  profiles,
+  onProfileChange,
+  onManageProfiles,
   isLoggedIn,
   userPoints,
   onViewDetail,
@@ -193,19 +200,31 @@ export const DailyFortuneCard: React.FC<DailyFortuneCardProps> = ({
   if (!profileId) {
     return (
       <div className="bg-gradient-to-br from-indigo-50 to-purple-50 border border-indigo-100 rounded-xl p-4">
-        <div className="flex items-center gap-2 mb-3">
-          <Star className="w-5 h-5 text-amber-500" />
-          <h3 className="font-semibold text-gray-800">今日运势</h3>
+        <div className="flex items-center justify-between mb-3">
+          <div className="flex items-center gap-2">
+            <Star className="w-5 h-5 text-amber-500" />
+            <h3 className="font-semibold text-gray-800">今日运势</h3>
+          </div>
+          <ProfileQuickSwitch
+            profiles={profiles}
+            currentProfileId={profileId}
+            onProfileChange={onProfileChange}
+            onManageProfiles={onManageProfiles}
+          />
         </div>
         <p className="text-sm text-gray-500 mb-3">
-          选择或创建一个八字档案来查看今日运势
+          {profiles.length === 0
+            ? '请先创建一个八字档案来查看今日运势'
+            : '请选择一个档案来查看今日运势'}
         </p>
-        <button
-          onClick={() => window.location.href = '/dashboard?tab=profiles'}
-          className="w-full py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium rounded-lg transition-colors"
-        >
-          管理我的档案
-        </button>
+        {profiles.length === 0 && (
+          <button
+            onClick={onManageProfiles}
+            className="w-full py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium rounded-lg transition-colors"
+          >
+            创建我的八字档案
+          </button>
+        )}
       </div>
     );
   }
@@ -264,14 +283,22 @@ export const DailyFortuneCard: React.FC<DailyFortuneCardProps> = ({
               </span>
             )}
           </div>
-          <span className="text-xs text-gray-500">{dateStr} {weekdayStr}</span>
+          <ProfileQuickSwitch
+            profiles={profiles}
+            currentProfileId={profileId}
+            onProfileChange={onProfileChange}
+            onManageProfiles={onManageProfiles}
+          />
         </div>
 
         {/* 农历和干支 */}
-        <div className="flex items-center gap-2 text-xs text-gray-500 mb-3">
-          <Calendar className="w-3.5 h-3.5" />
-          <span>农历{fortune.lunarDate}</span>
-          <span className="text-indigo-600 font-medium">{fortune.dayGanZhi}</span>
+        <div className="flex items-center justify-between text-xs text-gray-500 mb-3">
+          <div className="flex items-center gap-2">
+            <Calendar className="w-3.5 h-3.5" />
+            <span>农历{fortune.lunarDate}</span>
+            <span className="text-indigo-600 font-medium">{fortune.dayGanZhi}</span>
+          </div>
+          <span className="text-xs text-gray-400">{dateStr} {weekdayStr}</span>
         </div>
 
         {/* 综合评分 */}
@@ -386,9 +413,17 @@ export const DailyFortuneCard: React.FC<DailyFortuneCardProps> = ({
   // 默认状态
   return (
     <div className="bg-white border border-gray-200 rounded-xl p-4">
-      <div className="flex items-center gap-2 mb-3">
-        <Star className="w-5 h-5 text-amber-500" />
-        <h3 className="font-semibold text-gray-800">今日运势</h3>
+      <div className="flex items-center justify-between mb-3">
+        <div className="flex items-center gap-2">
+          <Star className="w-5 h-5 text-amber-500" />
+          <h3 className="font-semibold text-gray-800">今日运势</h3>
+        </div>
+        <ProfileQuickSwitch
+          profiles={profiles}
+          currentProfileId={profileId}
+          onProfileChange={onProfileChange}
+          onManageProfiles={onManageProfiles}
+        />
       </div>
       <p className="text-sm text-gray-500 mb-3">
         点击获取今日运势分析

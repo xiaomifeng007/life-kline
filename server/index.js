@@ -51,6 +51,15 @@ import {
   hasDailyFortuneAiEnhanced,
   getFortuneCache,
   createFortuneCache,
+  // 点券兑换
+  createVoucher,
+  getVoucher,
+  redeemVoucher,
+  // 名人案例
+  getCelebrityCases,
+  getTrendingCelebrityCases,
+  getCelebrityCaseById,
+  incrementCelebrityCaseView,
 } from './database.js';
 import { hashPassword, verifyPassword, signToken, requireAuth, getTokenFromReq, verifyToken } from './auth.js';
 import { BAZI_SYSTEM_INSTRUCTION, buildUserPrompt } from './prompt.js';
@@ -673,6 +682,119 @@ app.get('/api/content/search', (req, res) => {
   return res.json({ articles, cases });
 });
 
+// ============ Celebrity Cases API ============
+
+// GET /api/celebrity-cases - List all celebrity cases with optional category filter
+app.get('/api/celebrity-cases', (req, res) => {
+  try {
+    const { category, limit = 20, offset = 0 } = req.query;
+    const cases = getCelebrityCases(
+      category || null,
+      parseInt(limit),
+      parseInt(offset)
+    );
+
+    return res.json({
+      items: cases,
+      total: cases.length,
+      category: category || 'all'
+    });
+  } catch (error) {
+    console.error('获取名人案例列表失败:', error);
+    return res.status(500).json({ error: 'INTERNAL_ERROR' });
+  }
+});
+
+// GET /api/celebrity-cases/trending - Get trending celebrity cases
+app.get('/api/celebrity-cases/trending', (req, res) => {
+  try {
+    const { limit = 10 } = req.query;
+    const cases = getTrendingCelebrityCases(parseInt(limit));
+
+    return res.json({
+      items: cases,
+      total: cases.length
+    });
+  } catch (error) {
+    console.error('获取热门名人案例失败:', error);
+    return res.status(500).json({ error: 'INTERNAL_ERROR' });
+  }
+});
+
+// GET /api/celebrity-cases/:id - Get single celebrity case detail
+app.get('/api/celebrity-cases/:id', (req, res) => {
+  try {
+    const { id } = req.params;
+    const celebrityCase = getCelebrityCaseById(id);
+
+    if (!celebrityCase) {
+      return res.status(404).json({
+        error: 'CASE_NOT_FOUND',
+        message: '未找到该名人案例'
+      });
+    }
+
+    // Increment view count
+    incrementCelebrityCaseView(id);
+
+    return res.json({
+      case: celebrityCase
+    });
+  } catch (error) {
+    console.error('获取名人案例详情失败:', error);
+    return res.status(500).json({ error: 'INTERNAL_ERROR' });
+  }
+});
+
+// POST /api/celebrity-cases/:id/similarity - Calculate similarity with user profile
+app.post('/api/celebrity-cases/:id/similarity', (req, res) => {
+  try {
+    const { id } = req.params;
+    const { userBazi } = req.body;
+
+    // Get celebrity case
+    const celebrityCase = getCelebrityCaseById(id);
+    if (!celebrityCase) {
+      return res.status(404).json({
+        error: 'CASE_NOT_FOUND',
+        message: '未找到该名人案例'
+      });
+    }
+
+    // Validate user bazi
+    if (!userBazi || !userBazi.yearPillar || !userBazi.monthPillar ||
+        !userBazi.dayPillar || !userBazi.hourPillar) {
+      return res.status(400).json({
+        error: 'INVALID_BAZI',
+        message: '请提供完整的八字信息'
+      });
+    }
+
+    // Calculate similarity score
+    const similarity = calculateBaziSimilarity(
+      {
+        yearPillar: celebrityCase.year_pillar,
+        monthPillar: celebrityCase.month_pillar,
+        dayPillar: celebrityCase.day_pillar,
+        hourPillar: celebrityCase.hour_pillar,
+      },
+      userBazi
+    );
+
+    return res.json({
+      similarity: similarity,
+      celebrityName: celebrityCase.name_cn,
+      matchPoints: similarity.matchPoints,
+      maxPoints: similarity.maxPoints,
+      percentage: Math.round((similarity.matchPoints / similarity.maxPoints) * 100),
+      details: similarity.details
+    });
+  } catch (error) {
+    console.error('计算八字相似度失败:', error);
+    return res.status(500).json({ error: 'INTERNAL_ERROR' });
+  }
+});
+
 // ============ Share API ============
 
 // POST /api/share/reward - Record and reward sharing
@@ -749,6 +871,65 @@ app.get('/api/share/history', requireAuth(JWT_SECRET), (req, res) => {
   } catch (error) {
     console.error('获取分享历史失败:', error);
     return res.status(500).json({ error: 'INTERNAL_ERROR' });
+  }
+});
+
+// ============ 点券兑换 API ============
+
+// POST /api/admin/voucher/generate - 管理员生成兑换码
+const ADMIN_VOUCHER_PASSWORD = '123321';
+
+app.post('/api/admin/voucher/generate', (req, res) => {
+  const { password, points } = req.body;
+
+  // 验证密码
+  if (password !== ADMIN_VOUCHER_PASSWORD) {
+    return res.status(403).json({ error: 'INVALID_PASSWORD', message: '密码错误' });
+  }
+
+  // 验证点数
+  const pointsNum = parseInt(points, 10);
+  if (!pointsNum || pointsNum <= 0 || pointsNum > 100000) {
+    return res.status(400).json({ error: 'INVALID_POINTS', message: '点数必须在 1-100000 之间' });
+  }
+
+  try {
+    const voucher = createVoucher(pointsNum);
+    logEvent('info', '生成兑换码', { code: voucher.code, points: pointsNum }, null, req.ip);
+
+    return res.json({
+      success: true,
+      code: voucher.code,
+      points: voucher.points,
+      createdAt: voucher.createdAt
+    });
+  } catch (error) {
+    console.error('生成兑换码失败:', error);
+    return res.status(500).json({ error: 'INTERNAL_ERROR', message: '生成失败' });
+  }
+});
+
+// POST /api/voucher/redeem - 用户兑换点券
+app.post('/api/voucher/redeem', requireAuth(JWT_SECRET), (req, res) => {
+  const { code } = req.body;
+
+  if (!code || typeof code !== 'string' || code.trim().length === 0) {
+    return res.status(400).json({ error: 'INVALID_CODE', message: '请输入兑换码' });
+  }
+
+  try {
+    const result = redeemVoucher(code.trim(), req.auth.sub);
+
+    if (!result.success) {
+      return res.status(400).json(result);
+    }
+
+    logEvent('info', '点券兑换成功', { code: code.trim(), points: result.points }, req.auth.sub, req.ip);
+
+    return res.json(result);
+  } catch (error) {
+    console.error('兑换点券失败:', error);
+    return res.status(500).json({ error: 'INTERNAL_ERROR', message: '兑换失败' });
   }
 });
 
@@ -1320,6 +1501,165 @@ function getNextMidnight() {
   const now = new Date();
   const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
   return midnight;
+}
+
+// 计算八字相似度
+function calculateBaziSimilarity(celebrityBazi, userBazi) {
+  let matchPoints = 0;
+  const maxPoints = 100;
+  const details = [];
+
+  const heavenlyStems = ['甲', '乙', '丙', '丁', '戊', '己', '庚', '辛', '壬', '癸'];
+  const earthlyBranches = ['子', '丑', '寅', '卯', '辰', '巳', '午', '未', '申', '酉', '戌', '亥'];
+
+  // 五行属性
+  const stemElement = {
+    '甲': '木', '乙': '木',
+    '丙': '火', '丁': '火',
+    '戊': '土', '己': '土',
+    '庚': '金', '辛': '金',
+    '壬': '水', '癸': '水'
+  };
+
+  const branchElement = {
+    '子': '水', '丑': '土', '寅': '木', '卯': '木',
+    '辰': '土', '巳': '火', '午': '火', '未': '土',
+    '申': '金', '酉': '金', '戌': '土', '亥': '水'
+  };
+
+  // 1. 年柱匹配（25分）
+  if (celebrityBazi.yearPillar === userBazi.yearPillar) {
+    matchPoints += 25;
+    details.push({ pillar: '年柱', match: 'exact', points: 25, text: '年柱完全相同' });
+  } else {
+    const celebrityStem = celebrityBazi.yearPillar[0];
+    const celebrityBranch = celebrityBazi.yearPillar[1];
+    const userStem = userBazi.yearPillar[0];
+    const userBranch = userBazi.yearPillar[1];
+
+    let pillarPoints = 0;
+    if (stemElement[celebrityStem] === stemElement[userStem]) {
+      pillarPoints += 10;
+      details.push({ pillar: '年柱', match: 'stem_element', points: 10, text: '年干五行相同' });
+    }
+    if (branchElement[celebrityBranch] === branchElement[userBranch]) {
+      pillarPoints += 10;
+      details.push({ pillar: '年柱', match: 'branch_element', points: 10, text: '年支五行相同' });
+    }
+    matchPoints += pillarPoints;
+  }
+
+  // 2. 月柱匹配（25分）
+  if (celebrityBazi.monthPillar === userBazi.monthPillar) {
+    matchPoints += 25;
+    details.push({ pillar: '月柱', match: 'exact', points: 25, text: '月柱完全相同' });
+  } else {
+    const celebrityStem = celebrityBazi.monthPillar[0];
+    const celebrityBranch = celebrityBazi.monthPillar[1];
+    const userStem = userBazi.monthPillar[0];
+    const userBranch = userBazi.monthPillar[1];
+
+    let pillarPoints = 0;
+    if (stemElement[celebrityStem] === stemElement[userStem]) {
+      pillarPoints += 10;
+      details.push({ pillar: '月柱', match: 'stem_element', points: 10, text: '月干五行相同' });
+    }
+    if (branchElement[celebrityBranch] === branchElement[userBranch]) {
+      pillarPoints += 10;
+      details.push({ pillar: '月柱', match: 'branch_element', points: 10, text: '月支五行相同' });
+    }
+    matchPoints += pillarPoints;
+  }
+
+  // 3. 日柱匹配（30分 - 最重要）
+  if (celebrityBazi.dayPillar === userBazi.dayPillar) {
+    matchPoints += 30;
+    details.push({ pillar: '日柱', match: 'exact', points: 30, text: '日柱完全相同（日主相同）' });
+  } else {
+    const celebrityStem = celebrityBazi.dayPillar[0];
+    const celebrityBranch = celebrityBazi.dayPillar[1];
+    const userStem = userBazi.dayPillar[0];
+    const userBranch = userBazi.dayPillar[1];
+
+    let pillarPoints = 0;
+    if (celebrityStem === userStem) {
+      pillarPoints += 15;
+      details.push({ pillar: '日柱', match: 'day_master', points: 15, text: '日主相同（命格相似）' });
+    } else if (stemElement[celebrityStem] === stemElement[userStem]) {
+      pillarPoints += 8;
+      details.push({ pillar: '日柱', match: 'stem_element', points: 8, text: '日干五行相同' });
+    }
+    if (branchElement[celebrityBranch] === branchElement[userBranch]) {
+      pillarPoints += 8;
+      details.push({ pillar: '日柱', match: 'branch_element', points: 8, text: '日支五行相同' });
+    }
+    matchPoints += pillarPoints;
+  }
+
+  // 4. 时柱匹配（20分）
+  if (celebrityBazi.hourPillar === userBazi.hourPillar) {
+    matchPoints += 20;
+    details.push({ pillar: '时柱', match: 'exact', points: 20, text: '时柱完全相同' });
+  } else {
+    const celebrityStem = celebrityBazi.hourPillar[0];
+    const celebrityBranch = celebrityBazi.hourPillar[1];
+    const userStem = userBazi.hourPillar[0];
+    const userBranch = userBazi.hourPillar[1];
+
+    let pillarPoints = 0;
+    if (stemElement[celebrityStem] === stemElement[userStem]) {
+      pillarPoints += 8;
+      details.push({ pillar: '时柱', match: 'stem_element', points: 8, text: '时干五行相同' });
+    }
+    if (branchElement[celebrityBranch] === branchElement[userBranch]) {
+      pillarPoints += 8;
+      details.push({ pillar: '时柱', match: 'branch_element', points: 8, text: '时支五行相同' });
+    }
+    matchPoints += pillarPoints;
+  }
+
+  return {
+    matchPoints,
+    maxPoints,
+    percentage: Math.round((matchPoints / maxPoints) * 100),
+    details,
+    interpretation: getInterpretation(matchPoints)
+  };
+}
+
+// 相似度解读
+function getInterpretation(matchPoints) {
+  if (matchPoints >= 80) {
+    return {
+      level: 'very_high',
+      text: '极高相似度',
+      description: '你与该名人的八字格局高度相似，可能在命运轨迹、性格特征、人生起伏等方面有极大的共鸣。'
+    };
+  } else if (matchPoints >= 60) {
+    return {
+      level: 'high',
+      text: '高相似度',
+      description: '你与该名人的八字有较多共同点，在某些人生阶段或特定领域可能有相似的经历和表现。'
+    };
+  } else if (matchPoints >= 40) {
+    return {
+      level: 'medium',
+      text: '中等相似度',
+      description: '你与该名人在部分命理特征上有共通之处，可作为人生参考，但需注意个体差异。'
+    };
+  } else if (matchPoints >= 20) {
+    return {
+      level: 'low',
+      text: '低相似度',
+      description: '你与该名人的八字差异较大，命运轨迹可能大不相同，参考价值有限。'
+    };
+  } else {
+    return {
+      level: 'very_low',
+      text: '极低相似度',
+      description: '你与该名人的八字格局差异显著，命运走向可能完全不同。'
+    };
+  }
 }
 
 // 基础每日运势计算（本地）

@@ -1,6 +1,7 @@
 /**
  * 并行分析流处理器
- * 支持5个Agent并行执行，渐进式SSE推送
+ * 支持6个Agent并行执行，渐进式SSE推送
+ * K线分为过去(出生到今年)和未来(今年到100岁)两个并行请求
  * 支持缓存命中时直接返回
  */
 import { nanoid } from 'nanoid';
@@ -152,8 +153,8 @@ export const handleParallelAnalyzeStream = async (req, res) => {
 
   // 执行并行Agent分析
   sendSSE(res, 'parallel_start', {
-    message: '🚀 启动5个专业Agent并行分析...',
-    agents: ['core', 'kline', 'career', 'marriage', 'crypto'],
+    message: '🚀 启动6个专业Agent并行分析...',
+    agents: ['core', 'kline_past', 'kline_future', 'career', 'marriage', 'crypto'],
   });
 
   const parallelResult = await runParallelAgents(input, skeletonData, res, onProgress);
@@ -212,6 +213,7 @@ export const handleParallelAnalyzeStream = async (req, res) => {
       keyDatesThisYear: mergedAnalysis.keyDatesThisYear,
       pastEvents: mergedAnalysis.pastEvents,
       futureEvents: mergedAnalysis.futureEvents,
+      keyYears: mergedAnalysis.keyYears,
       peakYears: mergedAnalysis.peakYears,
       troughYears: mergedAnalysis.troughYears,
       healthBodyParts: mergedAnalysis.healthBodyParts,

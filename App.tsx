@@ -10,8 +10,12 @@ const KnowledgeHub = lazy(() => import('./pages/KnowledgeHub'));
 const KnowledgeArticle = lazy(() => import('./pages/KnowledgeArticle'));
 const CasesLibrary = lazy(() => import('./pages/CasesLibrary'));
 const CaseDetail = lazy(() => import('./pages/CaseDetail'));
+const CelebrityCaseDetail = lazy(() => import('./pages/CelebrityCaseDetail'));
 const DashboardPage = lazy(() => import('./pages/DashboardPage'));
 const DailyFortunePage = lazy(() => import('./pages/DailyFortunePage'));
+const ProfilePage = lazy(() => import('./pages/ProfilePage'));
+const SearchPage = lazy(() => import('./pages/SearchPage'));
+const AdminVoucherPage = lazy(() => import('./pages/AdminVoucherPage'));
 
 // Loading fallback
 const PageLoadingFallback = () => (
@@ -359,6 +363,14 @@ const App: React.FC = () => {
               </Suspense>
             }
           />
+          <Route
+            path="/celebrity-cases/:id"
+            element={
+              <Suspense fallback={<PageLoadingFallback />}>
+                <CelebrityCaseDetail />
+              </Suspense>
+            }
+          />
           {/* Dashboard Routes */}
           <Route
             path="/dashboard"
@@ -400,6 +412,33 @@ const App: React.FC = () => {
             element={
               <Suspense fallback={<PageLoadingFallback />}>
                 <DailyFortunePage />
+              </Suspense>
+            }
+          />
+          {/* Profile Route */}
+          <Route
+            path="/profile"
+            element={
+              <Suspense fallback={<PageLoadingFallback />}>
+                <ProfilePage />
+              </Suspense>
+            }
+          />
+          {/* Search Route */}
+          <Route
+            path="/search"
+            element={
+              <Suspense fallback={<PageLoadingFallback />}>
+                <SearchPage />
+              </Suspense>
+            }
+          />
+          {/* Admin Voucher Route */}
+          <Route
+            path="/admin/voucher"
+            element={
+              <Suspense fallback={<PageLoadingFallback />}>
+                <AdminVoucherPage />
               </Suspense>
             }
           />
