@@ -43,25 +43,25 @@ export interface AnalysisData {
   bazi: string[]; // [Year, Month, Day, Hour] pillars
   summary: string;
   summaryScore: number; // 0-10
-  
+
   personality: string;      // 性格分析
   personalityScore: number; // 0-10
-  
+
   industry: string;
   industryScore: number; // 0-10
 
   fengShui: string;       // 发展风水 (New)
   fengShuiScore: number;  // 0-10 (New)
-  
+
   wealth: string;
   wealthScore: number; // 0-10
-  
+
   marriage: string;
   marriageScore: number; // 0-10
-  
+
   health: string;
   healthScore: number; // 0-10
-  
+
   family: string;
   familyScore: number; // 0-10
 
@@ -70,6 +70,67 @@ export interface AnalysisData {
   cryptoScore: number;  // 投机运势评分
   cryptoYear: string;   // 暴富流年 (e.g., 2025 乙巳)
   cryptoStyle: string;  // 适合流派 (现货/合约/链上Alpha)
+
+  // === 新增扩展字段 ===
+
+  // 个人特征
+  appearance?: string;         // 相貌特征
+  bodyType?: string;          // 体型特点
+  skin?: string;              // 皮肤特征
+  characterSummary?: string;  // 性格核心标签
+
+  // 运势预测
+  monthlyFortune?: string;        // 本月运势
+  monthlyHighlights?: string[];   // 本月重点事项
+  yearlyFortune?: string;         // 今年运势
+  yearlyKeyEvents?: string[];     // 今年大事件
+
+  // 幸运元素
+  luckyColors?: string[];         // 幸运颜色
+  luckyDirections?: string[];     // 幸运方位
+  luckyZodiac?: string[];         // 幸运属相
+  luckyNumbers?: number[];        // 幸运数字
+
+  // 重点日期
+  keyDatesThisMonth?: string[];   // 本月重点日期
+  keyDatesThisYear?: string[];    // 今年重点日期
+
+  // 健康扩展
+  healthBodyParts?: string[];     // 需注意的身体部位
+
+  // 大事件
+  pastEvents?: Array<{year: number; event: string; basis?: string}>;    // 过往大事件
+  futureEvents?: Array<{year: number; event: string; basis?: string}>;  // 未来大事件
+
+  // 巅峰/低谷年
+  peakYears?: Array<{year: number; age: number; score: number; reason?: string}>;
+  troughYears?: Array<{year: number; age: number; score: number; reason?: string}>;
+}
+
+// === Agent相关类型 ===
+
+export type AgentType = 'core' | 'kline' | 'career' | 'marriage' | 'crypto';
+
+export type AgentStatusType = 'pending' | 'running' | 'completed' | 'failed';
+
+export interface AgentStatus {
+  status: AgentStatusType;
+  data?: any;
+  error?: string;
+  elapsed?: string;
+  model?: string;
+}
+
+export interface ParallelAnalysisResponse {
+  result: LifeDestinyResult;
+  isGuest: boolean;
+  user: { id: string; email: string; points: number } | null;
+  cost: number;
+  fromCache?: boolean;
+  processingTimeMs?: number;
+  agentsUsed?: string[];
+  successCount?: number;
+  totalAgents?: number;
 }
 
 export interface LifeDestinyResult {

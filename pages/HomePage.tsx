@@ -1,10 +1,10 @@
-import React, { useState, useMemo, useEffect, lazy, Suspense } from 'react';
+import React, { useState, useMemo, useEffect, lazy, Suspense, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import BaziForm from '../components/BaziForm';
-import { UserInput, LifeDestinyResult } from '../types';
-import { generateLifeAnalysis } from '../services/geminiService';
+import { UserInput, LifeDestinyResult, AgentType, AgentStatus } from '../types';
+import { generateLifeAnalysis, generateParallelAnalysis, ParallelAnalysisCallbacks } from '../services/geminiService';
 import { API_STATUS } from '../constants';
-import { AlertCircle, Download, Printer, Trophy, Loader2, BookOpen, Users } from 'lucide-react';
+import { AlertCircle, Download, Printer, Trophy, Loader2, BookOpen, Users, CheckCircle, Clock, Zap, RefreshCw } from 'lucide-react';
 import SEO from '../components/SEO';
 import SharePanel from '../components/share/SharePanel';
 
@@ -20,6 +20,123 @@ const LoadingFallback = () => (
     <Loader2 className="w-8 h-8 text-indigo-500 animate-spin" />
   </div>
 );
+
+// Agent status display component for parallel analysis
+const AgentStatusBadge: React.FC<{
+  agentType: AgentType;
+  status: AgentStatus;
+  name: string;
+}> = ({ agentType, status, name }) => {
+  const getStatusIcon = () => {
+    switch (status.status) {
+      case 'pending':
+        return <Clock className="w-3 h-3 text-gray-400" />;
+      case 'running':
+        return <Loader2 className="w-3 h-3 text-blue-500 animate-spin" />;
+      case 'completed':
+        return <CheckCircle className="w-3 h-3 text-green-500" />;
+      case 'failed':
+        return <AlertCircle className="w-3 h-3 text-red-500" />;
+      default:
+        return <Clock className="w-3 h-3 text-gray-400" />;
+    }
+  };
+
+  const getBgColor = () => {
+    switch (status.status) {
+      case 'pending':
+        return 'bg-gray-100';
+      case 'running':
+        return 'bg-blue-50 border-blue-200';
+      case 'completed':
+        return 'bg-green-50 border-green-200';
+      case 'failed':
+        return 'bg-red-50 border-red-200';
+      default:
+        return 'bg-gray-100';
+    }
+  };
+
+  return (
+    <div className={`flex items-center gap-1.5 px-2 py-1 rounded-full text-xs font-medium border ${getBgColor()}`}>
+      {getStatusIcon()}
+      <span>{name}</span>
+      {status.elapsed && <span className="text-gray-400">({status.elapsed})</span>}
+    </div>
+  );
+};
+
+// Parallel analysis progress component
+const ParallelAnalysisProgress: React.FC<{
+  agentStatuses: Record<AgentType, AgentStatus>;
+  progressMessage: string;
+  fromCache: boolean;
+}> = ({ agentStatuses, progressMessage, fromCache }) => {
+  const agentNames: Record<AgentType, string> = {
+    core: '核心命理',
+    kline: 'K线数据',
+    career: '事业财富',
+    marriage: '婚姻健康',
+    crypto: '币圈分析',
+  };
+
+  const completedCount = Object.values(agentStatuses).filter(s => s.status === 'completed').length;
+  const totalAgents = Object.keys(agentStatuses).length;
+
+  return (
+    <div className="w-full max-w-2xl mx-auto">
+      <div className="bg-white p-6 rounded-2xl shadow-lg border border-gray-100">
+        {/* Header */}
+        <div className="flex items-center justify-center gap-2 mb-4">
+          <Zap className="w-5 h-5 text-indigo-600" />
+          <h3 className="text-lg font-bold text-gray-800">5个专业Agent并行分析中</h3>
+        </div>
+
+        {/* Progress bar */}
+        <div className="mb-4">
+          <div className="flex justify-between text-sm text-gray-500 mb-1">
+            <span>分析进度</span>
+            <span>{completedCount}/{totalAgents} 完成</span>
+          </div>
+          <div className="h-2 bg-gray-100 rounded-full overflow-hidden">
+            <div
+              className="h-full bg-gradient-to-r from-indigo-500 to-purple-500 transition-all duration-500"
+              style={{ width: `${(completedCount / totalAgents) * 100}%` }}
+            />
+          </div>
+        </div>
+
+        {/* Agent badges */}
+        <div className="flex flex-wrap justify-center gap-2 mb-4">
+          {(Object.keys(agentStatuses) as AgentType[]).map(type => (
+            <AgentStatusBadge
+              key={type}
+              agentType={type}
+              status={agentStatuses[type]}
+              name={agentNames[type]}
+            />
+          ))}
+        </div>
+
+        {/* Progress message */}
+        {progressMessage && (
+          <div className="text-center text-sm text-gray-600 bg-gray-50 rounded-lg p-2">
+            {progressMessage}
+          </div>
+        )}
+
+        {/* Cache hit indicator */}
+        {fromCache && (
+          <div className="mt-3 text-center">
+            <span className="px-3 py-1 bg-green-100 text-green-700 text-xs font-bold rounded-full">
+              ✓ 命中缓存 - 一致性保证
+            </span>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
 
 // Local history storage
 const HISTORY_STORAGE_KEY = 'lifekline_history';
@@ -69,6 +186,30 @@ const HomePage: React.FC<HomePageProps> = ({
   const [currentInput, setCurrentInput] = useState<UserInput | null>(null);
   const [showSharePanel, setShowSharePanel] = useState(false);
 
+  // Parallel analysis state
+  const [agentStatuses, setAgentStatuses] = useState<Record<AgentType, AgentStatus>>({
+    core: { status: 'pending' },
+    kline: { status: 'pending' },
+    career: { status: 'pending' },
+    marriage: { status: 'pending' },
+    crypto: { status: 'pending' },
+  });
+  const [progressMessage, setProgressMessage] = useState<string>('');
+  const [fromCache, setFromCache] = useState(false);
+
+  // Reset agent statuses
+  const resetAgentStatuses = useCallback(() => {
+    setAgentStatuses({
+      core: { status: 'running' },
+      kline: { status: 'running' },
+      career: { status: 'running' },
+      marriage: { status: 'running' },
+      crypto: { status: 'running' },
+    });
+    setProgressMessage('');
+    setFromCache(false);
+  }, []);
+
   // Load result from history
   const handleHistorySelect = (historyResult: LifeDestinyResult, historyInput: UserInput) => {
     setResult(historyResult);
@@ -89,11 +230,30 @@ const HomePage: React.FC<HomePageProps> = ({
     setResult(null);
     setUserName(data.name || '');
     setCurrentInput(data);
+    resetAgentStatuses();
+
+    // Define callbacks for parallel analysis
+    const callbacks: ParallelAnalysisCallbacks = {
+      onProgress: (message) => {
+        setProgressMessage(message);
+      },
+      onAgentUpdate: (agentType, status) => {
+        setAgentStatuses(prev => ({
+          ...prev,
+          [agentType]: status,
+        }));
+      },
+      onCacheHit: () => {
+        setFromCache(true);
+      },
+    };
 
     try {
-      const response = await generateLifeAnalysis(data);
+      // Use parallel analysis API (5 agents + caching)
+      const response = await generateParallelAnalysis(data, callbacks);
       setResult(response.result);
       setIsGuest(response.isGuest);
+      setFromCache(response.fromCache || false);
 
       // Update user status
       if (response.user) {
@@ -109,7 +269,25 @@ const HomePage: React.FC<HomePageProps> = ({
         refreshUserInfo();
       }
     } catch (err: any) {
-      setError(err.message || "An unexpected error occurred during analysis. Please try again.");
+      // Fallback to legacy API if parallel fails
+      console.warn('Parallel analysis failed, trying legacy API:', err.message);
+      try {
+        const response = await generateLifeAnalysis(data, (msg) => setProgressMessage(msg));
+        setResult(response.result);
+        setIsGuest(response.isGuest);
+
+        if (response.user) {
+          setIsLoggedIn(true);
+          setUserInfo({ email: response.user.email, points: response.user.points });
+        }
+
+        saveLocalHistory(data, response.result);
+        if (!response.isGuest) {
+          refreshUserInfo();
+        }
+      } catch (legacyErr: any) {
+        setError(legacyErr.message || "An unexpected error occurred during analysis. Please try again.");
+      }
     } finally {
       setLoading(false);
     }
@@ -271,6 +449,34 @@ const HomePage: React.FC<HomePageProps> = ({
     return result.chartData.reduce((prev, current) => (prev.high > current.high) ? prev : current);
   }, [result]);
 
+  // Detect failed agents
+  const failedAgents = useMemo(() => {
+    return Object.entries(agentStatuses)
+      .filter(([_, status]) => status.status === 'failed')
+      .map(([type, _]) => type as AgentType);
+  }, [agentStatuses]);
+
+  const hasFailedAgents = failedAgents.length > 0;
+
+  // Detect empty K-line data
+  const hasEmptyKLine = result && (!result.chartData || result.chartData.length === 0);
+
+  // Agent names mapping
+  const agentNames: Record<AgentType, string> = {
+    core: '核心命理',
+    kline: 'K线数据',
+    career: '事业财富',
+    marriage: '婚姻健康',
+    crypto: '币圈分析',
+  };
+
+  // Retry handler
+  const handleRetry = useCallback(() => {
+    if (currentInput) {
+      handleFormSubmit(currentInput);
+    }
+  }, [currentInput, handleFormSubmit]);
+
   // Generate share URL
   const shareUrl = typeof window !== 'undefined' ? window.location.href : '';
 
@@ -314,7 +520,18 @@ const HomePage: React.FC<HomePageProps> = ({
             </div>
 
             {/* Main form */}
-            <BaziForm onSubmit={handleFormSubmit} isLoading={loading} isLoggedIn={isLoggedIn} />
+            {!loading && (
+              <BaziForm onSubmit={handleFormSubmit} isLoading={loading} isLoggedIn={isLoggedIn} />
+            )}
+
+            {/* Parallel analysis progress */}
+            {loading && (
+              <ParallelAnalysisProgress
+                agentStatuses={agentStatuses}
+                progressMessage={progressMessage}
+                fromCache={fromCache}
+              />
+            )}
 
             {error && (
               <div className="flex items-center gap-2 text-red-600 bg-red-50 px-4 py-3 rounded-lg border border-red-100 max-w-md w-full animate-bounce-short">
@@ -352,10 +569,41 @@ const HomePage: React.FC<HomePageProps> = ({
         {result && (
           <div className="animate-fade-in space-y-12">
 
+            {/* 失败提示和重试按钮 */}
+            {(hasFailedAgents || hasEmptyKLine) && !loading && (
+              <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                <div className="flex items-center gap-3">
+                  <AlertCircle className="w-5 h-5 text-amber-500 flex-shrink-0" />
+                  <div>
+                    <p className="font-medium text-amber-800">部分分析未能完成</p>
+                    <p className="text-sm text-amber-600">
+                      {hasFailedAgents && `失败模块: ${failedAgents.map(a => agentNames[a]).join('、')}`}
+                      {hasEmptyKLine && !hasFailedAgents && 'K线数据生成失败'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  onClick={handleRetry}
+                  className="flex items-center gap-2 px-4 py-2 bg-amber-500 text-white rounded-lg hover:bg-amber-600 transition-all font-medium text-sm whitespace-nowrap"
+                >
+                  <RefreshCw className="w-4 h-4" />
+                  重新计算
+                </button>
+              </div>
+            )}
+
             <div className="flex flex-col md:flex-row justify-between items-end md:items-center border-b border-gray-200 pb-4 gap-4">
-               <h2 className="text-2xl font-bold font-serif-sc text-gray-800">
-                 {userName ? `${userName}的` : ''}命盘分析报告
-               </h2>
+               <div className="flex items-center gap-3">
+                 <h2 className="text-2xl font-bold font-serif-sc text-gray-800">
+                   {userName ? `${userName}的` : ''}命盘分析报告
+                 </h2>
+                 {fromCache && (
+                   <span className="px-2 py-1 bg-green-100 text-green-700 text-xs font-bold rounded-full flex items-center gap-1">
+                     <CheckCircle className="w-3 h-3" />
+                     一致性结果
+                   </span>
+                 )}
+               </div>
 
                <div className="flex gap-3 no-print">
                  <button
@@ -407,9 +655,17 @@ const HomePage: React.FC<HomePageProps> = ({
                 <span className="text-red-600 font-bold">红色K线</span> 代表运势下跌（凶）。
                 <span className="text-red-500 font-bold">★</span> 标记为全盘最高运势点。
               </p>
-              <Suspense fallback={<LoadingFallback />}>
-                <LifeKLineChart data={result.chartData} />
-              </Suspense>
+              {hasEmptyKLine ? (
+                <div className="bg-gray-100 rounded-xl p-8 text-center">
+                  <AlertCircle className="w-12 h-12 text-gray-400 mx-auto mb-3" />
+                  <p className="text-gray-600 font-medium">K线数据生成失败</p>
+                  <p className="text-sm text-gray-500 mt-1">请点击上方"重新计算"按钮重试</p>
+                </div>
+              ) : (
+                <Suspense fallback={<LoadingFallback />}>
+                  <LifeKLineChart data={result.chartData} />
+                </Suspense>
+              )}
             </section>
 
             {/* The Text Report */}

@@ -45,11 +45,21 @@ import {
   setDefaultProfile,
   getUserPreferences,
   updateUserPreferences,
+  // 新增运势相关函数
+  saveDailyFortuneDetail,
+  getDailyFortuneDetail,
+  hasDailyFortuneAiEnhanced,
+  getFortuneCache,
+  createFortuneCache,
 } from './database.js';
 import { hashPassword, verifyPassword, signToken, requireAuth, getTokenFromReq, verifyToken } from './auth.js';
 import { BAZI_SYSTEM_INSTRUCTION, buildUserPrompt } from './prompt.js';
 import { handleAnalyzeStream } from './analyzeStream.js';
-import { calculateLifeTimeline } from './baziCalculator.js';
+import { handleParallelAnalyzeStream } from './analyzeParallelStream.js';
+import { calculateLifeTimeline, calculate36MonthTimeline, generate36MonthFallbackKLine, calculate7MonthTimeline, generate7MonthFallbackKLine, calculate61DayTimeline, generate61DayFallbackKLine } from './baziCalculator.js';
+import { getCacheStats } from './cacheManager.js';
+import { POINTS_CONFIG, getFeatureCost, checkUserPoints, deductUserPoints } from './pointsManager.js';
+import { AGENT_DAILY_FORTUNE_PROMPT } from './agentPrompts.js';
 
 dotenv.config();
 
@@ -177,7 +187,7 @@ app.get('/api/history/:id', requireAuth(JWT_SECRET), (req, res) => {
   });
 });
 
-// 新增流式分析端点
+// 新增流式分析端点 (原版单模型)
 app.post('/api/analyze-stream', async (req, res) => {
   const body = req.body || {};
   const useCustomApi = Boolean(body.useCustomApi);
@@ -200,6 +210,42 @@ app.post('/api/analyze-stream', async (req, res) => {
 
   req.__authedInfo = authedInfo;
   return handleAnalyzeStream(req, res);
+});
+
+// 新增并行分析端点 (5个Agent并行 + 缓存)
+app.post('/api/analyze-parallel', async (req, res) => {
+  const body = req.body || {};
+  const useCustomApi = Boolean(body.useCustomApi);
+
+  let authedInfo = null;
+
+  if (!useCustomApi) {
+    let info = getAuthedUser(req);
+
+    if (info) {
+      authedInfo = info;
+      if (info.user.points < COST_PER_ANALYSIS) {
+        res.setHeader('Content-Type', 'text/event-stream');
+        res.write(`event: error\n`);
+        res.write(`data: ${JSON.stringify({ error: 'INSUFFICIENT_POINTS', points: info.user.points })}\n\n`);
+        return res.end();
+      }
+    }
+  }
+
+  req.__authedInfo = authedInfo;
+  return handleParallelAnalyzeStream(req, res);
+});
+
+// 获取缓存统计信息
+app.get('/api/cache/stats', (req, res) => {
+  try {
+    const stats = getCacheStats();
+    return res.json({ stats });
+  } catch (error) {
+    console.error('获取缓存统计失败:', error);
+    return res.status(500).json({ error: 'INTERNAL_ERROR' });
+  }
 });
 
 app.post('/api/analyze', async (req, res) => {
@@ -960,6 +1006,886 @@ app.put('/api/preferences', requireAuth(JWT_SECRET), (req, res) => {
   } catch (error) {
     console.error('更新用户偏好失败:', error);
     return res.status(500).json({ error: 'INTERNAL_ERROR', message: 'Failed to update preferences' });
+  }
+});
+
+// ============ Fortune API ============
+
+// POST /api/fortune/daily - Get or generate daily fortune
+app.post('/api/fortune/daily', async (req, res) => {
+  const { profileId, date, enhanced } = req.body;
+
+  // 验证参数
+  if (!profileId) {
+    return res.status(400).json({ error: 'MISSING_PROFILE_ID', message: 'profileId is required' });
+  }
+
+  const dateKey = date || new Date().toISOString().split('T')[0];
+
+  // 获取认证用户信息
+  const authInfo = getAuthedUser(req);
+
+  try {
+    // 获取档案
+    const profile = getUserProfileById(profileId);
+    if (!profile) {
+      return res.status(404).json({ error: 'PROFILE_NOT_FOUND', message: 'Profile not found' });
+    }
+
+    // 验证档案归属（如果已登录）
+    if (authInfo && profile.userId !== authInfo.user.id) {
+      return res.status(403).json({ error: 'ACCESS_DENIED', message: 'You can only access your own profiles' });
+    }
+
+    // 检查缓存
+    const cached = getDailyFortuneDetail(profileId, dateKey);
+    if (cached) {
+      // 如果请求AI增强版但缓存中没有，继续生成
+      if (enhanced && !cached.aiEnhanced) {
+        // 继续到下面生成AI增强内容
+      } else {
+        return res.json({
+          fortune: cached.fortuneData,
+          fromCache: true,
+          pointsDeducted: 0,
+          remainingPoints: authInfo ? authInfo.user.points : null,
+          aiEnhanced: cached.aiEnhanced,
+        });
+      }
+    }
+
+    // AI增强版需要登录和扣点
+    if (enhanced) {
+      if (!authInfo) {
+        return res.status(401).json({
+          error: 'AUTH_REQUIRED',
+          message: '每日运势AI增强版需要登录',
+          cost: POINTS_CONFIG.PAID.DAILY_FORTUNE_AI,
+        });
+      }
+
+      const pointsCheck = checkUserPoints(authInfo.user.id, 'DAILY_FORTUNE_AI');
+      if (!pointsCheck.sufficient) {
+        return res.status(402).json({
+          error: 'INSUFFICIENT_POINTS',
+          message: '积分不足',
+          required: pointsCheck.required,
+          current: pointsCheck.current,
+        });
+      }
+    }
+
+    // 构建八字数据
+    const bazi = {
+      yearPillar: profile.yearPillar || '',
+      monthPillar: profile.monthPillar || '',
+      dayPillar: profile.dayPillar || '',
+      hourPillar: profile.hourPillar || '',
+      gender: profile.gender,
+    };
+
+    // 使用FortuneCalculator生成基础运势
+    const { Lunar, Solar } = await import('lunar-javascript');
+    const targetDate = new Date(dateKey);
+    const solar = Solar.fromDate(targetDate);
+    const lunar = solar.getLunar();
+    const dayGanZhi = `${lunar.getDayGan()}${lunar.getDayZhi()}`;
+    const lunarDateStr = `${lunar.getMonthInChinese()}月${lunar.getDayInChinese()}`;
+
+    // 基础运势计算（本地）
+    const baseFortune = calculateBasicDailyFortune(bazi, targetDate, dayGanZhi, lunar);
+
+    let aiEnhancedData = null;
+    let pointsDeducted = 0;
+
+    // AI增强版：调用Agent
+    if (enhanced && authInfo) {
+      try {
+        aiEnhancedData = await generateDailyFortuneAI(bazi, dateKey, dayGanZhi, lunarDateStr, profile);
+
+        // 扣除积分
+        const deductResult = deductUserPoints(authInfo.user.id, 'DAILY_FORTUNE_AI', req.ip);
+        if (deductResult.success) {
+          pointsDeducted = deductResult.cost;
+        }
+      } catch (aiError) {
+        console.error('AI增强生成失败:', aiError);
+        // AI失败不影响基础版返回
+      }
+    }
+
+    // 组装完整运势数据
+    const fortuneData = {
+      date: dateKey,
+      dayGanZhi,
+      lunarDate: lunarDateStr,
+      ...baseFortune,
+      ...(aiEnhancedData || {}),
+      generatedAt: new Date().toISOString(),
+    };
+
+    // 保存到缓存
+    saveDailyFortuneDetail({
+      id: nanoid(),
+      profileId,
+      dateKey,
+      fortuneData,
+      aiEnhanced: !!aiEnhancedData,
+      modelUsed: aiEnhancedData ? 'claude-sonnet-4' : null,
+      pointsCost: pointsDeducted,
+      // AI增强版永久缓存，基础版次日过期
+      expiresAt: aiEnhancedData ? null : getNextMidnight().toISOString(),
+    });
+
+    logEvent('info', '生成每日运势', {
+      profileId,
+      dateKey,
+      enhanced: !!aiEnhancedData,
+      pointsDeducted,
+    }, authInfo?.user.id, req.ip);
+
+    return res.json({
+      fortune: fortuneData,
+      fromCache: false,
+      pointsDeducted,
+      remainingPoints: authInfo ? getUserById(authInfo.user.id).points : null,
+      aiEnhanced: !!aiEnhancedData,
+    });
+
+  } catch (error) {
+    console.error('生成每日运势失败:', error);
+    return res.status(500).json({ error: 'GENERATION_FAILED', message: error.message });
+  }
+});
+
+// GET /api/fortune/daily/:date - Get cached daily fortune
+app.get('/api/fortune/daily/:date', (req, res) => {
+  const { date } = req.params;
+  const { profileId } = req.query;
+
+  if (!profileId) {
+    return res.status(400).json({ error: 'MISSING_PROFILE_ID' });
+  }
+
+  const cached = getDailyFortuneDetail(profileId, date);
+  if (!cached) {
+    return res.status(404).json({ error: 'NOT_FOUND', message: 'No fortune data for this date' });
+  }
+
+  return res.json({
+    fortune: cached.fortuneData,
+    aiEnhanced: cached.aiEnhanced,
+    createdAt: cached.createdAt,
+  });
+});
+
+// GET /api/fortune/monthly/:year/:month - Get monthly fortune (free)
+app.get('/api/fortune/monthly/:year/:month', (req, res) => {
+  const { year, month } = req.params;
+  const { profileId } = req.query;
+
+  if (!profileId) {
+    return res.status(400).json({ error: 'MISSING_PROFILE_ID' });
+  }
+
+  try {
+    const profile = getUserProfileById(profileId);
+    if (!profile) {
+      return res.status(404).json({ error: 'PROFILE_NOT_FOUND' });
+    }
+
+    const dateKey = `${year}-${month.padStart(2, '0')}`;
+
+    // 检查缓存
+    const cached = getFortuneCache(profileId, 'monthly', dateKey);
+    if (cached) {
+      return res.json({ fortune: cached.predictions, fromCache: true });
+    }
+
+    // 生成月度运势（本地计算）
+    const bazi = {
+      yearPillar: profile.yearPillar || '',
+      monthPillar: profile.monthPillar || '',
+      dayPillar: profile.dayPillar || '',
+      hourPillar: profile.hourPillar || '',
+      gender: profile.gender,
+    };
+
+    const fortune = calculateBasicMonthlyFortune(bazi, parseInt(year), parseInt(month));
+
+    // 保存缓存（1个月过期）
+    const nextMonth = new Date(parseInt(year), parseInt(month), 1);
+    createFortuneCache({
+      id: nanoid(),
+      profileId,
+      fortuneType: 'monthly',
+      dateKey,
+      predictions: fortune,
+      expiresAt: nextMonth.toISOString(),
+    });
+
+    return res.json({ fortune, fromCache: false });
+
+  } catch (error) {
+    console.error('获取月度运势失败:', error);
+    return res.status(500).json({ error: 'INTERNAL_ERROR' });
+  }
+});
+
+// GET /api/fortune/yearly/:year - Get yearly fortune (free)
+app.get('/api/fortune/yearly/:year', (req, res) => {
+  const { year } = req.params;
+  const { profileId } = req.query;
+
+  if (!profileId) {
+    return res.status(400).json({ error: 'MISSING_PROFILE_ID' });
+  }
+
+  try {
+    const profile = getUserProfileById(profileId);
+    if (!profile) {
+      return res.status(404).json({ error: 'PROFILE_NOT_FOUND' });
+    }
+
+    const dateKey = year;
+
+    // 检查缓存
+    const cached = getFortuneCache(profileId, 'yearly', dateKey);
+    if (cached) {
+      return res.json({ fortune: cached.predictions, fromCache: true });
+    }
+
+    // 生成年度运势（本地计算）
+    const bazi = {
+      yearPillar: profile.yearPillar || '',
+      monthPillar: profile.monthPillar || '',
+      dayPillar: profile.dayPillar || '',
+      hourPillar: profile.hourPillar || '',
+      gender: profile.gender,
+    };
+
+    const fortune = calculateBasicYearlyFortune(bazi, parseInt(year));
+
+    // 保存缓存（1年过期）
+    const nextYear = new Date(parseInt(year) + 1, 0, 1);
+    createFortuneCache({
+      id: nanoid(),
+      profileId,
+      fortuneType: 'yearly',
+      dateKey,
+      predictions: fortune,
+      expiresAt: nextYear.toISOString(),
+    });
+
+    return res.json({ fortune, fromCache: false });
+
+  } catch (error) {
+    console.error('获取年度运势失败:', error);
+    return res.status(500).json({ error: 'INTERNAL_ERROR' });
+  }
+});
+
+// GET /api/fortune/cache-status - Check cache status for a profile
+app.get('/api/fortune/cache-status', (req, res) => {
+  const { profileId, date } = req.query;
+
+  if (!profileId) {
+    return res.status(400).json({ error: 'MISSING_PROFILE_ID' });
+  }
+
+  const today = date || new Date().toISOString().split('T')[0];
+  const currentYear = new Date().getFullYear();
+  const currentMonth = new Date().getMonth() + 1;
+
+  const dailyCached = getDailyFortuneDetail(profileId, today);
+  const monthlyCached = getFortuneCache(profileId, 'monthly', `${currentYear}-${String(currentMonth).padStart(2, '0')}`);
+  const yearlyCached = getFortuneCache(profileId, 'yearly', String(currentYear));
+
+  return res.json({
+    status: {
+      daily: !!dailyCached,
+      dailyAiEnhanced: dailyCached?.aiEnhanced || false,
+      monthly: !!monthlyCached,
+      yearly: !!yearlyCached,
+    },
+    profileId,
+    date: today,
+  });
+});
+
+// ============ Helper Functions ============
+
+// 获取下一个午夜时间
+function getNextMidnight() {
+  const now = new Date();
+  const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  return midnight;
+}
+
+// 基础每日运势计算（本地）
+function calculateBasicDailyFortune(bazi, date, dayGanZhi, lunar) {
+  const heavenlyStems = ['甲', '乙', '丙', '丁', '戊', '己', '庚', '辛', '壬', '癸'];
+  const earthlyBranches = ['子', '丑', '寅', '卯', '辰', '巳', '午', '未', '申', '酉', '戌', '亥'];
+
+  const dayMaster = bazi.dayPillar?.[0] || '甲';
+  const dayStem = dayGanZhi[0];
+  const dayBranch = dayGanZhi[1];
+
+  // 计算基础分数
+  let baseScore = 60;
+
+  // 天干关系
+  const stemIndex1 = heavenlyStems.indexOf(dayMaster);
+  const stemIndex2 = heavenlyStems.indexOf(dayStem);
+  if (stemIndex1 === stemIndex2) baseScore += 10;
+  else if ((stemIndex1 - stemIndex2 + 10) % 10 === 5) baseScore -= 15;
+  else if ((stemIndex1 - stemIndex2 + 10) % 2 === 0) baseScore += 5;
+
+  // 地支关系
+  const dayPillarBranch = bazi.dayPillar?.[1] || '子';
+  const branchIndex1 = earthlyBranches.indexOf(dayPillarBranch);
+  const branchIndex2 = earthlyBranches.indexOf(dayBranch);
+
+  // 六合
+  const combinations = [['子', '丑'], ['寅', '亥'], ['卯', '戌'], ['辰', '酉'], ['巳', '申'], ['午', '未']];
+  if (combinations.some(c => c.includes(dayPillarBranch) && c.includes(dayBranch))) {
+    baseScore += 15;
+  }
+
+  // 六冲
+  const clashes = [['子', '午'], ['丑', '未'], ['寅', '申'], ['卯', '酉'], ['辰', '戌'], ['巳', '亥']];
+  if (clashes.some(c => c.includes(dayPillarBranch) && c.includes(dayBranch))) {
+    baseScore -= 20;
+  }
+
+  // 随机波动
+  const dateHash = date.getTime() % 20 - 10;
+  baseScore += dateHash;
+  baseScore = Math.max(30, Math.min(95, baseScore));
+
+  // 计算各维度分数
+  const careerScore = Math.max(30, Math.min(95, baseScore + Math.floor(Math.random() * 20 - 10)));
+  const wealthScore = Math.max(30, Math.min(95, baseScore + Math.floor(Math.random() * 20 - 10)));
+  const relationshipScore = Math.max(30, Math.min(95, baseScore + Math.floor(Math.random() * 20 - 10)));
+  const healthScore = Math.max(30, Math.min(95, baseScore + Math.floor(Math.random() * 20 - 10)));
+
+  const getTrend = (score) => score > 70 ? 'up' : score < 45 ? 'down' : 'stable';
+
+  // 五行颜色
+  const elementColors = {
+    '甲': ['绿色', '青色'], '乙': ['绿色', '青色'],
+    '丙': ['红色', '紫色'], '丁': ['红色', '紫色'],
+    '戊': ['黄色', '棕色'], '己': ['黄色', '棕色'],
+    '庚': ['白色', '金色'], '辛': ['白色', '金色'],
+    '壬': ['黑色', '蓝色'], '癸': ['黑色', '蓝色'],
+  };
+
+  const elementDirections = {
+    '甲': ['东方'], '乙': ['东方'],
+    '丙': ['南方'], '丁': ['南方'],
+    '戊': ['中央'], '己': ['中央'],
+    '庚': ['西方'], '辛': ['西方'],
+    '壬': ['北方'], '癸': ['北方'],
+  };
+
+  return {
+    overallScore: baseScore,
+    overallTrend: getTrend(baseScore),
+    overallSummary: baseScore > 70 ? '今日运势良好，适合主动出击' :
+                    baseScore < 45 ? '今日运势较弱，宜静不宜动' :
+                    '今日运势平稳，稳中求进',
+    career: {
+      score: careerScore,
+      trend: getTrend(careerScore),
+      description: careerScore > 70 ? '事业运势旺盛，贵人相助' : careerScore < 45 ? '事业面临挑战，需谨慎' : '事业运势平稳',
+      advice: careerScore > 70 ? '把握机会，积极表现' : '保持低调，稳步前进',
+      keyPoint: careerScore > 70 ? '今日适合争取项目' : '今日宜保守行事',
+    },
+    wealth: {
+      score: wealthScore,
+      trend: getTrend(wealthScore),
+      description: wealthScore > 70 ? '财运亨通，收入有增' : wealthScore < 45 ? '财运较弱，注意支出' : '财运平稳',
+      advice: wealthScore > 70 ? '可适当投资' : '避免高风险投资',
+      keyPoint: wealthScore > 70 ? '今日财运佳' : '今日宜保守理财',
+    },
+    relationship: {
+      score: relationshipScore,
+      trend: getTrend(relationshipScore),
+      description: relationshipScore > 70 ? '人际关系和谐' : relationshipScore < 45 ? '需注意人际关系' : '感情运势平稳',
+      advice: relationshipScore > 70 ? '多参与社交活动' : '避免不必要的冲突',
+      keyPoint: relationshipScore > 70 ? '今日适合社交' : '今日宜低调',
+    },
+    health: {
+      score: healthScore,
+      trend: getTrend(healthScore),
+      description: healthScore > 70 ? '身体状态良好' : healthScore < 45 ? '需注意休息' : '健康状况一般',
+      advice: healthScore > 70 ? '保持良好作息' : '注意饮食和休息',
+      keyPoint: healthScore > 70 ? '精力充沛' : '注意劳逸结合',
+    },
+    auspiciousHours: [
+      { hour: '09:00-11:00', branch: '巳时', quality: 'good', activities: ['签约', '会议'] },
+      { hour: '13:00-15:00', branch: '未时', quality: 'good', activities: ['社交', '拜访'] },
+    ],
+    luckyElements: {
+      colors: elementColors[dayMaster] || ['红色'],
+      directions: elementDirections[dayMaster] || ['南方'],
+      numbers: [date.getDate() % 9 + 1, (date.getDate() + 3) % 9 + 1],
+      zodiac: ['马', '虎'],
+    },
+    dailyAdvice: [
+      baseScore > 70 ? '今日适合主动出击' : '今日宜稳中求进',
+      '保持积极心态',
+    ],
+    warnings: baseScore < 50 ? ['注意劳逸结合', '避免重要决策'] : [],
+  };
+}
+
+// 基础月度运势计算
+function calculateBasicMonthlyFortune(bazi, year, month) {
+  const dayMaster = bazi.dayPillar?.[0] || '甲';
+  let baseScore = 65;
+
+  // 简单的月份影响计算
+  const monthFactor = (month + year) % 12;
+  baseScore += (monthFactor - 6) * 3;
+  baseScore = Math.max(40, Math.min(90, baseScore));
+
+  const themes = ['财运月', '事业月', '学习月', '平稳月', '权威月'];
+  const theme = themes[month % themes.length];
+
+  return {
+    year,
+    month,
+    overallScore: baseScore,
+    theme: `${theme} - ${baseScore > 70 ? '把握机遇' : '稳中求进'}`,
+    career: { score: baseScore + Math.floor(Math.random() * 10 - 5), advice: '稳步发展' },
+    wealth: { score: baseScore + Math.floor(Math.random() * 10 - 5), advice: '理性理财' },
+    relationship: { score: baseScore + Math.floor(Math.random() * 10 - 5), advice: '用心经营' },
+    health: { score: baseScore + Math.floor(Math.random() * 10 - 5), advice: '注意作息' },
+    keyDates: [
+      { date: 8, event: '适合签约', impact: 'positive' },
+      { date: 15, event: '贵人相助', impact: 'positive' },
+      { date: 22, event: '注意健康', impact: 'neutral' },
+    ],
+    monthlyAdvice: ['把握本月机遇', '注意劳逸结合'],
+  };
+}
+
+// 基础年度运势计算
+function calculateBasicYearlyFortune(bazi, year) {
+  const dayMaster = bazi.dayPillar?.[0] || '甲';
+  let baseScore = 68;
+
+  // 年份影响
+  const yearFactor = year % 10;
+  baseScore += (yearFactor - 5) * 2;
+  baseScore = Math.max(45, Math.min(88, baseScore));
+
+  const trends = ['rising', 'stable', 'volatile', 'declining'];
+  const trend = baseScore > 75 ? 'rising' : baseScore > 60 ? 'stable' : baseScore > 50 ? 'volatile' : 'declining';
+
+  return {
+    year,
+    overallScore: baseScore,
+    overallTrend: trend,
+    analysis: {
+      career: { score: baseScore + 5, peakMonths: [3, 8], challengingMonths: [6], advice: '稳步发展' },
+      wealth: { score: baseScore + 2, peakMonths: [5, 11], challengingMonths: [2], advice: '理性投资' },
+      relationship: { score: baseScore, peakMonths: [2, 9], challengingMonths: [7], advice: '用心经营' },
+      health: { score: baseScore - 3, peakMonths: [4, 10], challengingMonths: [1], advice: '注意调养' },
+    },
+    keyMoments: [
+      { month: 3, event: '事业机遇', impact: 'major', type: 'opportunity' },
+      { month: 8, event: '财运高峰', impact: 'major', type: 'opportunity' },
+    ],
+    favorableMonths: [3, 5, 8, 11],
+    challengingMonths: [2, 6, 9],
+    yearlyAdvice: [
+      trend === 'rising' ? '把握机会积极进取' : '稳中求进',
+      '保持身心健康',
+      '用心经营人际关系',
+    ],
+  };
+}
+
+// AI增强版每日运势生成
+async function generateDailyFortuneAI(bazi, dateKey, dayGanZhi, lunarDateStr, profile) {
+  const userPrompt = `
+请为以下命主生成${dateKey}的详细每日运势分析。
+
+**命主八字：**
+年柱：${bazi.yearPillar}
+月柱：${bazi.monthPillar}
+日柱：${bazi.dayPillar}
+时柱：${bazi.hourPillar}
+性别：${bazi.gender === 'male' ? '男' : '女'}
+
+**今日信息：**
+阳历：${dateKey}
+农历：${lunarDateStr}
+流日干支：${dayGanZhi}
+
+请严格按照JSON格式输出，包含深度分析和具体建议。
+`;
+
+  try {
+    const response = await fetch(`${DEFAULT_API_BASE_URL}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${DEFAULT_API_KEY}`,
+      },
+      body: JSON.stringify({
+        model: 'claude-sonnet-4-20250514',
+        messages: [
+          { role: 'system', content: AGENT_DAILY_FORTUNE_PROMPT },
+          { role: 'user', content: userPrompt },
+        ],
+        max_tokens: 4000,
+        temperature: 0.7,
+      }),
+    });
+
+    if (!response.ok) {
+      throw new Error(`AI API error: ${response.status}`);
+    }
+
+    const data = await response.json();
+    const content = data.choices?.[0]?.message?.content;
+
+    if (!content) {
+      throw new Error('Empty AI response');
+    }
+
+    // 解析JSON响应
+    const jsonMatch = content.match(/\{[\s\S]*\}/);
+    if (!jsonMatch) {
+      throw new Error('Invalid JSON response');
+    }
+
+    return JSON.parse(jsonMatch[0]);
+
+  } catch (error) {
+    console.error('AI增强运势生成失败:', error);
+    throw error;
+  }
+}
+
+// ===============================
+// K-line API Endpoints
+// ===============================
+
+// POST /api/kline/yearly - Generate 36-month K-line (FREE)
+app.post('/api/kline/yearly', async (req, res) => {
+  const { profileId } = req.body;
+
+  if (!profileId) {
+    return res.status(400).json({ error: 'MISSING_PROFILE_ID' });
+  }
+
+  try {
+    const profile = getUserProfileById(profileId);
+    if (!profile) {
+      return res.status(404).json({ error: 'PROFILE_NOT_FOUND' });
+    }
+
+    const currentYear = new Date().getFullYear();
+    const cacheKey = `${currentYear}`;
+
+    // Check cache
+    const cached = getFortuneCache(profileId, 'yearly_kline', cacheKey);
+    if (cached) {
+      return res.json({
+        kline: cached.predictions,
+        fromCache: true,
+        years: [currentYear - 1, currentYear, currentYear + 1]
+      });
+    }
+
+    // Generate 36-month timeline
+    const skeleton = calculate36MonthTimeline({
+      yearPillar: profile.yearPillar || '',
+      monthPillar: profile.monthPillar || '',
+      dayPillar: profile.dayPillar || '',
+      hourPillar: profile.hourPillar || '',
+      gender: profile.gender,
+      startAge: profile.startAge || 1,
+      birthYear: profile.birthYear
+    }, currentYear);
+
+    // Generate K-line using fallback algorithm (no AI for free tier)
+    const klineData = generate36MonthFallbackKLine(skeleton);
+
+    // Prepare result
+    const result = {
+      monthlyPoints: klineData,
+      bestMonths: klineData
+        .filter(p => p.score >= 75)
+        .sort((a, b) => b.score - a.score)
+        .slice(0, 3)
+        .map(p => ({ year: p.year, month: p.month, reason: `${p.keyword} - 综合评分${p.score}` })),
+      worstMonths: klineData
+        .filter(p => p.score <= 45)
+        .sort((a, b) => a.score - b.score)
+        .slice(0, 3)
+        .map(p => ({ year: p.year, month: p.month, reason: `${p.keyword} - 综合评分${p.score}` })),
+      yearlyTrends: {}
+    };
+
+    // Calculate yearly trends
+    for (const year of [currentYear - 1, currentYear, currentYear + 1]) {
+      const yearPoints = klineData.filter(p => p.year === year);
+      const avgScore = yearPoints.reduce((sum, p) => sum + p.score, 0) / yearPoints.length;
+      result.yearlyTrends[year] = {
+        avgScore: Math.round(avgScore),
+        theme: avgScore >= 70 ? '收获年' : avgScore >= 55 ? '平稳年' : '调整年',
+        keywords: avgScore >= 70 ? ['机遇', '突破'] : avgScore >= 55 ? ['稳定', '积累'] : ['调整', '蓄力']
+      };
+    }
+
+    // Cache for 1 year
+    const nextYear = new Date(currentYear + 1, 0, 1);
+    createFortuneCache({
+      id: nanoid(),
+      profileId,
+      fortuneType: 'yearly_kline',
+      dateKey: cacheKey,
+      predictions: result,
+      expiresAt: nextYear.toISOString()
+    });
+
+    return res.json({
+      kline: result,
+      fromCache: false,
+      years: [currentYear - 1, currentYear, currentYear + 1]
+    });
+
+  } catch (error) {
+    console.error('生成36月K线失败:', error);
+    return res.status(500).json({ error: 'INTERNAL_ERROR', message: error.message });
+  }
+});
+
+// POST /api/kline/monthly - Generate 7-month K-line (30 points)
+app.post('/api/kline/monthly', async (req, res) => {
+  const { profileId } = req.body;
+
+  if (!profileId) {
+    return res.status(400).json({ error: 'MISSING_PROFILE_ID' });
+  }
+
+  // Get user from cookie
+  const token = getTokenFromReq(req);
+  if (!token) {
+    return res.status(401).json({ error: 'AUTH_REQUIRED' });
+  }
+
+  const decoded = verifyToken(token);
+  if (!decoded) {
+    return res.status(401).json({ error: 'INVALID_TOKEN' });
+  }
+
+  const user = getUserById(decoded.userId);
+  if (!user) {
+    return res.status(401).json({ error: 'USER_NOT_FOUND' });
+  }
+
+  const COST = 30;
+
+  // Check points
+  if (user.points < COST) {
+    return res.status(402).json({
+      error: 'INSUFFICIENT_POINTS',
+      required: COST,
+      current: user.points
+    });
+  }
+
+  try {
+    const profile = getUserProfileById(profileId);
+    if (!profile) {
+      return res.status(404).json({ error: 'PROFILE_NOT_FOUND' });
+    }
+
+    const now = new Date();
+    const currentYear = now.getFullYear();
+    const currentMonth = now.getMonth() + 1;
+    const cacheKey = `${currentYear}-${String(currentMonth).padStart(2, '0')}`;
+
+    // Check cache
+    const cached = getFortuneCache(profileId, 'monthly_kline', cacheKey);
+    if (cached) {
+      return res.json({
+        kline: cached.predictions,
+        fromCache: true,
+        centerMonth: { year: currentYear, month: currentMonth }
+      });
+    }
+
+    // Deduct points
+    updateUserPoints(user.id, user.points - COST);
+    logEvent('points_deduct', { userId: user.id, amount: COST, feature: 'MONTHLY_KLINE' });
+
+    // Generate 7-month timeline
+    const skeleton = calculate7MonthTimeline({
+      yearPillar: profile.yearPillar || '',
+      monthPillar: profile.monthPillar || '',
+      dayPillar: profile.dayPillar || '',
+      hourPillar: profile.hourPillar || '',
+      gender: profile.gender,
+      startAge: profile.startAge || 1,
+      birthYear: profile.birthYear
+    }, currentYear, currentMonth);
+
+    // Generate K-line
+    const klineData = generate7MonthFallbackKLine(skeleton);
+
+    const result = {
+      monthlyPoints: klineData,
+      focusMonth: klineData.find(p => p.isCurrent),
+      bestMonths: klineData.filter(p => p.score >= 70).map(p => ({
+        year: p.year,
+        month: p.month,
+        reason: p.keyword
+      })),
+      worstMonths: klineData.filter(p => p.score <= 45).map(p => ({
+        year: p.year,
+        month: p.month,
+        reason: p.keyword
+      }))
+    };
+
+    // Cache for 1 month
+    const nextMonth = new Date(currentYear, currentMonth, 1);
+    createFortuneCache({
+      id: nanoid(),
+      profileId,
+      fortuneType: 'monthly_kline',
+      dateKey: cacheKey,
+      predictions: result,
+      expiresAt: nextMonth.toISOString()
+    });
+
+    return res.json({
+      kline: result,
+      fromCache: false,
+      centerMonth: { year: currentYear, month: currentMonth },
+      remainingPoints: user.points - COST
+    });
+
+  } catch (error) {
+    console.error('生成7月K线失败:', error);
+    return res.status(500).json({ error: 'INTERNAL_ERROR', message: error.message });
+  }
+});
+
+// POST /api/kline/daily - Generate 61-day K-line (20 points)
+app.post('/api/kline/daily', async (req, res) => {
+  const { profileId, date } = req.body;
+
+  if (!profileId) {
+    return res.status(400).json({ error: 'MISSING_PROFILE_ID' });
+  }
+
+  // Get user from cookie
+  const token = getTokenFromReq(req);
+  if (!token) {
+    return res.status(401).json({ error: 'AUTH_REQUIRED' });
+  }
+
+  const decoded = verifyToken(token);
+  if (!decoded) {
+    return res.status(401).json({ error: 'INVALID_TOKEN' });
+  }
+
+  const user = getUserById(decoded.userId);
+  if (!user) {
+    return res.status(401).json({ error: 'USER_NOT_FOUND' });
+  }
+
+  const COST = 20;
+
+  // Check points
+  if (user.points < COST) {
+    return res.status(402).json({
+      error: 'INSUFFICIENT_POINTS',
+      required: COST,
+      current: user.points
+    });
+  }
+
+  try {
+    const profile = getUserProfileById(profileId);
+    if (!profile) {
+      return res.status(404).json({ error: 'PROFILE_NOT_FOUND' });
+    }
+
+    const centerDate = date || new Date().toISOString().split('T')[0];
+    const cacheKey = centerDate;
+
+    // Check cache
+    const cached = getFortuneCache(profileId, 'daily_kline', cacheKey);
+    if (cached) {
+      return res.json({
+        kline: cached.predictions,
+        fromCache: true,
+        centerDate
+      });
+    }
+
+    // Deduct points
+    updateUserPoints(user.id, user.points - COST);
+    logEvent('points_deduct', { userId: user.id, amount: COST, feature: 'DAILY_KLINE' });
+
+    // Generate 61-day timeline
+    const skeleton = calculate61DayTimeline({
+      yearPillar: profile.yearPillar || '',
+      monthPillar: profile.monthPillar || '',
+      dayPillar: profile.dayPillar || '',
+      hourPillar: profile.hourPillar || '',
+      gender: profile.gender,
+      startAge: profile.startAge || 1,
+      birthYear: profile.birthYear
+    }, centerDate);
+
+    // Generate K-line
+    const klineData = generate61DayFallbackKLine(skeleton);
+
+    const result = {
+      dailyPoints: klineData,
+      todayAnalysis: klineData.find(p => p.isCurrent),
+      bestDays: klineData
+        .filter(p => p.score >= 70)
+        .slice(0, 5)
+        .map(p => ({ date: p.date, reason: p.qualityText })),
+      worstDays: klineData
+        .filter(p => p.score <= 40)
+        .slice(0, 5)
+        .map(p => ({ date: p.date, reason: p.qualityText }))
+    };
+
+    // Cache for 1 day
+    const tomorrow = new Date(centerDate);
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    createFortuneCache({
+      id: nanoid(),
+      profileId,
+      fortuneType: 'daily_kline',
+      dateKey: cacheKey,
+      predictions: result,
+      expiresAt: tomorrow.toISOString()
+    });
+
+    return res.json({
+      kline: result,
+      fromCache: false,
+      centerDate,
+      remainingPoints: user.points - COST
+    });
+
+  } catch (error) {
+    console.error('生成61天K线失败:', error);
+    return res.status(500).json({ error: 'INTERNAL_ERROR', message: error.message });
   }
 });
 

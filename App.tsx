@@ -2,6 +2,7 @@ import React, { useState, useEffect, lazy, Suspense } from 'react';
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import { Loader2, X, LogIn, UserPlus } from 'lucide-react';
 import AppShell from './components/layout/AppShell';
+import { SidebarProvider } from './contexts/SidebarContext';
 
 // Lazy load page components
 const HomePage = lazy(() => import('./pages/HomePage'));
@@ -10,6 +11,7 @@ const KnowledgeArticle = lazy(() => import('./pages/KnowledgeArticle'));
 const CasesLibrary = lazy(() => import('./pages/CasesLibrary'));
 const CaseDetail = lazy(() => import('./pages/CaseDetail'));
 const DashboardPage = lazy(() => import('./pages/DashboardPage'));
+const DailyFortunePage = lazy(() => import('./pages/DailyFortunePage'));
 
 // Loading fallback
 const PageLoadingFallback = () => (
@@ -289,6 +291,7 @@ const App: React.FC = () => {
 
   return (
     <BrowserRouter>
+      <SidebarProvider>
       {/* Auth Modal */}
       <AuthModal
         isOpen={showAuthModal}
@@ -383,8 +386,26 @@ const App: React.FC = () => {
               </Suspense>
             }
           />
+          {/* Fortune Routes */}
+          <Route
+            path="/fortune/daily"
+            element={
+              <Suspense fallback={<PageLoadingFallback />}>
+                <DailyFortunePage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="/fortune/daily/:date"
+            element={
+              <Suspense fallback={<PageLoadingFallback />}>
+                <DailyFortunePage />
+              </Suspense>
+            }
+          />
         </Route>
       </Routes>
+      </SidebarProvider>
     </BrowserRouter>
   );
 };

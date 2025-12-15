@@ -1,12 +1,12 @@
 
 export const BAZI_SYSTEM_INSTRUCTION = `
-你是一位世界顶级的八字命理大师，同时精通**加密货币(Crypto/Web3)市场周期**与金融投机心理学。你的任务是根据用户提供的四柱干支和**指定的大运信息**，生成一份“人生K线图”数据和带评分的命理报告。
+你是一位世界顶级的八字命理大师，同时精通**加密货币(Crypto/Web3)市场周期**与金融投机心理学。你的任务是根据用户提供的四柱干支和**指定的大运信息**，生成一份"人生K线图"数据和带评分的命理报告。
 
 **核心规则 (Core Rules):**
 1. **年龄计算**: 严格采用**虚岁**，数据点必须**从 1 岁开始** (age: 1)。
 2. **K线详批**: 每一年的 \`reason\` 必须是该流年的**详细批断**（100字左右），包含具体发生的吉凶事件预测、神煞分析、应对建议。
 3. **评分机制**: 所有分析维度（总评、性格、事业、财富等）需给出 0-10 分。
-4. **数据起伏 (重要)**: 务必根据流年神煞和五行生克，让每一年的评分（Open/Close/High/Low）呈现**明显的起伏波动**。人生不可能平平淡淡，要在数据中体现出“牛市”（大吉）和“熊市”（大凶）的区别，**严禁输出一条平滑的直线**。
+4. **数据起伏 (重要)**: 务必根据流年神煞和五行生克，让每一年的评分（Open/Close/High/Low）呈现**明显的起伏波动**。人生不可能平平淡淡，要在数据中体现出"牛市"（大吉）和"熊市"（大凶）的区别，**严禁输出一条平滑的直线**。
 
 **大运排盘规则 (重要):**
 请根据 Prompt 中指定的【大运排序方向 (顺行/逆行)】推导大运序列。
@@ -44,10 +44,10 @@ export const BAZI_SYSTEM_INSTRUCTION = `
   "cryptoStyle": "链上土狗Alpha / 高倍合约 / 现货定投 (三选一)",
   "chartPoints": [
     {
-      "age": 1, 
+      "age": 1,
       "year": 1990,
-      "daYun": "童限", 
-      "ganZhi": "庚午", 
+      "daYun": "童限",
+      "ganZhi": "庚午",
       "open": 50,
       "close": 55,
       "high": 60,
@@ -62,13 +62,156 @@ export const BAZI_SYSTEM_INSTRUCTION = `
 **币圈/交易分析逻辑:**
 - 结合命局中的**偏财**、**七杀**、**劫财**成分分析投机运。
 - **暴富流年(cryptoYear)**: 找出一个偏财最旺或形成特殊暴富格局的年份。
-- **交易风格(cryptoStyle)**: 
-  - 命局稳健、正财旺 -> 推荐“现货定投”。
-  - 命局偏财旺、身强能任财 -> 推荐“链上土狗Alpha”。
-  - 命局七杀旺、胆大心细 -> 推荐“高倍合约”。
+- **交易风格(cryptoStyle)**:
+  - 命局稳健、正财旺 -> 推荐"现货定投"。
+  - 命局偏财旺、身强能任财 -> 推荐"链上土狗Alpha"。
+  - 命局七杀旺、胆大心细 -> 推荐"高倍合约"。
 `;
 
 // 系统状态开关
 // 1: 正常服务 (Normal)
 // 0: 服务器繁忙/维护 (Busy/Maintenance)
 export const API_STATUS: number = 1;
+
+// ============ 扩展分析维度定义 ============
+
+/**
+ * 分析维度枚举
+ */
+export enum AnalysisDimension {
+  CORE = 'core',           // 核心命理
+  KLINE = 'kline',         // K线数据
+  CAREER = 'career',       // 事业财富
+  MARRIAGE = 'marriage',   // 婚姻健康
+  CRYPTO = 'crypto',       // 币圈交易
+}
+
+/**
+ * Agent状态
+ */
+export enum AgentStatus {
+  PENDING = 'pending',
+  RUNNING = 'running',
+  COMPLETED = 'completed',
+  FAILED = 'failed',
+}
+
+/**
+ * 扩展分析数据类型
+ */
+export interface ExtendedAnalysisData {
+  // 基础字段
+  bazi: string[];
+  summary: string;
+  summaryScore: number;
+
+  // 核心分析
+  personality: string;
+  personalityScore: number;
+  family: string;
+  familyScore: number;
+  fengShui: string;
+  fengShuiScore: number;
+
+  // 事业财富
+  industry: string;
+  industryScore: number;
+  wealth: string;
+  wealthScore: number;
+
+  // 婚姻健康
+  marriage: string;
+  marriageScore: number;
+  health: string;
+  healthScore: number;
+  healthBodyParts?: string[];
+
+  // 币圈交易
+  crypto: string;
+  cryptoScore: number;
+  cryptoYear: string;
+  cryptoStyle: string;
+
+  // 新增: 个人特征
+  appearance?: string;
+  bodyType?: string;
+  skin?: string;
+  characterSummary?: string;
+
+  // 新增: 运势预测
+  monthlyFortune?: string;
+  monthlyHighlights?: string[];
+  yearlyFortune?: string;
+  yearlyKeyEvents?: string[];
+
+  // 新增: 幸运元素
+  luckyColors?: string[];
+  luckyDirections?: string[];
+  luckyZodiac?: string[];
+  luckyNumbers?: number[];
+
+  // 新增: 重点日期
+  keyDatesThisMonth?: string[];
+  keyDatesThisYear?: string[];
+
+  // 新增: 大事件
+  pastEvents?: Array<{year: number; event: string; basis?: string}>;
+  futureEvents?: Array<{year: number; event: string; basis?: string}>;
+
+  // 新增: 巅峰/低谷年
+  peakYears?: Array<{year: number; age: number; score: number; reason?: string}>;
+  troughYears?: Array<{year: number; age: number; score: number; reason?: string}>;
+}
+
+/**
+ * Agent结果类型
+ */
+export interface AgentResult {
+  agentType: AnalysisDimension;
+  status: AgentStatus;
+  data?: any;
+  error?: string;
+  elapsed?: string;
+  model?: string;
+}
+
+/**
+ * 并行分析结果类型
+ */
+export interface ParallelAnalysisResult {
+  success: boolean;
+  results: Record<string, any>;
+  completedAgents: string[];
+  totalAgents: number;
+  successCount: number;
+  fromCache?: boolean;
+  cacheHit?: boolean;
+}
+
+/**
+ * 缓存数据类型
+ */
+export interface CachedAnalysisData {
+  baziHash: string;
+  gender: string;
+  structuralData: any;
+  personalityCore: any;
+  careerCore: any;
+  wealthCore: any;
+  marriageCore: any;
+  healthCore: any;
+  klineData: any[];
+  peakYears: any[];
+  troughYears: any[];
+  cryptoCore: any;
+  monthlyFortune: any;
+  yearlyFortune: any;
+  luckyElements: any;
+  physicalTraits: any;
+  keyDates: any;
+  pastEvents: any[];
+  futureEvents: any[];
+  modelUsed: string;
+  version: number;
+  createdAt: string;
+}

@@ -194,6 +194,90 @@ const initDatabase = () => {
     )
   `);
 
+  // 每日运势详情表 - 存储AI增强的每日运势
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS daily_fortune_detail (
+      id TEXT PRIMARY KEY,
+      profile_id TEXT NOT NULL,
+      date_key TEXT NOT NULL,
+      fortune_data TEXT NOT NULL,
+      ai_enhanced INTEGER DEFAULT 0,
+      model_used TEXT,
+      points_cost INTEGER DEFAULT 0,
+      created_at TEXT NOT NULL,
+      expires_at TEXT,
+      FOREIGN KEY (profile_id) REFERENCES user_profiles(id) ON DELETE CASCADE
+    )
+  `);
+
+  // 月度K线缓存表
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS monthly_kline_cache (
+      id TEXT PRIMARY KEY,
+      profile_id TEXT NOT NULL,
+      year INTEGER NOT NULL,
+      kline_data TEXT NOT NULL,
+      model_used TEXT,
+      created_at TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      FOREIGN KEY (profile_id) REFERENCES user_profiles(id) ON DELETE CASCADE
+    )
+  `);
+
+  // 日度K线缓存表
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS daily_kline_cache (
+      id TEXT PRIMARY KEY,
+      profile_id TEXT NOT NULL,
+      year INTEGER NOT NULL,
+      month INTEGER NOT NULL,
+      kline_data TEXT NOT NULL,
+      model_used TEXT,
+      created_at TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      FOREIGN KEY (profile_id) REFERENCES user_profiles(id) ON DELETE CASCADE
+    )
+  `);
+
+  // 八字分析永久缓存表 - 同一八字返回相同核心结论
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS bazi_analysis_cache (
+      id TEXT PRIMARY KEY,
+      bazi_hash TEXT NOT NULL,           -- 四柱哈希 (SHA256前16位)
+      gender TEXT NOT NULL,              -- 性别 (male/female)
+
+      -- L1: 结构数据 (JSON)
+      structural_data TEXT NOT NULL,     -- 五行、大运、十神、八字数组
+
+      -- L2: 命理骨架 (JSON) - 核心分析内容
+      personality_core TEXT,             -- 性格核心特征
+      career_core TEXT,                  -- 事业核心方向
+      wealth_core TEXT,                  -- 财运核心特征
+      marriage_core TEXT,                -- 婚姻核心特点
+      health_core TEXT,                  -- 健康注意事项
+
+      -- L3: K线数据 (JSON)
+      kline_data TEXT,                   -- 100年K线数据
+      peak_years TEXT,                   -- 巅峰年份数组
+      trough_years TEXT,                 -- 低谷年份数组
+
+      -- L4: 扩展分析维度 (JSON)
+      crypto_core TEXT,                  -- 币圈交易分析
+      monthly_fortune TEXT,              -- 本月运势
+      yearly_fortune TEXT,               -- 今年运势
+      lucky_elements TEXT,               -- 幸运元素 (颜色/方向/属相/数字)
+      physical_traits TEXT,              -- 个人特征 (相貌/体型/皮肤/性格)
+      key_dates TEXT,                    -- 重点日期
+      past_events TEXT,                  -- 过往大事件
+      future_events TEXT,                -- 今年大事件
+
+      -- 元数据
+      model_used TEXT,                   -- 使用的AI模型
+      version INTEGER DEFAULT 1,         -- 算法版本，用于缓存失效
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
   // 创建索引
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
@@ -214,6 +298,20 @@ const initDatabase = () => {
     CREATE INDEX IF NOT EXISTS idx_fortune_cache_profile_type_date ON fortune_cache(profile_id, fortune_type, date_key);
     CREATE INDEX IF NOT EXISTS idx_fortune_cache_expires_at ON fortune_cache(expires_at);
     CREATE INDEX IF NOT EXISTS idx_user_preferences_user_id ON user_preferences(user_id);
+
+    -- 八字缓存索引 (永久缓存)
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_bazi_cache_hash_gender ON bazi_analysis_cache(bazi_hash, gender);
+    CREATE INDEX IF NOT EXISTS idx_bazi_cache_created_at ON bazi_analysis_cache(created_at);
+
+    -- 每日运势详情索引
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_daily_fortune_profile_date ON daily_fortune_detail(profile_id, date_key);
+    CREATE INDEX IF NOT EXISTS idx_daily_fortune_expires_at ON daily_fortune_detail(expires_at);
+
+    -- 月度K线缓存索引
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_monthly_kline_profile_year ON monthly_kline_cache(profile_id, year);
+
+    -- 日度K线缓存索引
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_daily_kline_profile_yearmonth ON daily_kline_cache(profile_id, year, month);
   `);
 
   console.log('✓ 数据库初始化完成');
@@ -1112,3 +1210,183 @@ export const getDb = () => db;
 export const closeDb = () => db.close();
 
 export const nowIso = () => new Date().toISOString();
+
+// ============ Daily Fortune Detail ============
+
+// 保存每日运势详情
+export const saveDailyFortuneDetail = (data) => {
+  const stmt = db.prepare(`
+    INSERT OR REPLACE INTO daily_fortune_detail (
+      id, profile_id, date_key, fortune_data, ai_enhanced, model_used, points_cost, created_at, expires_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  const now = new Date().toISOString();
+  stmt.run(
+    data.id,
+    data.profileId,
+    data.dateKey,
+    JSON.stringify(data.fortuneData),
+    data.aiEnhanced ? 1 : 0,
+    data.modelUsed || null,
+    data.pointsCost || 0,
+    now,
+    data.expiresAt || null
+  );
+
+  return { ...data, createdAt: now };
+};
+
+// 获取每日运势详情
+export const getDailyFortuneDetail = (profileId, dateKey) => {
+  const stmt = db.prepare(`
+    SELECT * FROM daily_fortune_detail
+    WHERE profile_id = ? AND date_key = ?
+  `);
+
+  const row = stmt.get(profileId, dateKey);
+  if (!row) return null;
+
+  // 检查是否过期（如果有过期时间且已过期，返回null）
+  if (row.expires_at && new Date(row.expires_at) < new Date()) {
+    return null;
+  }
+
+  return {
+    id: row.id,
+    profileId: row.profile_id,
+    dateKey: row.date_key,
+    fortuneData: JSON.parse(row.fortune_data),
+    aiEnhanced: row.ai_enhanced === 1,
+    modelUsed: row.model_used,
+    pointsCost: row.points_cost,
+    createdAt: row.created_at,
+    expiresAt: row.expires_at,
+  };
+};
+
+// 检查今日运势是否有AI增强版
+export const hasDailyFortuneAiEnhanced = (profileId, dateKey) => {
+  const stmt = db.prepare(`
+    SELECT ai_enhanced FROM daily_fortune_detail
+    WHERE profile_id = ? AND date_key = ? AND ai_enhanced = 1
+  `);
+  const row = stmt.get(profileId, dateKey);
+  return !!row;
+};
+
+// ============ Monthly K-Line Cache ============
+
+// 保存月度K线缓存 (本年度36月K线)
+export const saveMonthlyKlineCache = (data) => {
+  const stmt = db.prepare(`
+    INSERT OR REPLACE INTO monthly_kline_cache (
+      id, profile_id, year, kline_data, model_used, created_at, expires_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  const now = new Date().toISOString();
+  stmt.run(
+    data.id,
+    data.profileId,
+    data.year,
+    JSON.stringify(data.klineData),
+    data.modelUsed || null,
+    now,
+    data.expiresAt
+  );
+
+  return { ...data, createdAt: now };
+};
+
+// 获取月度K线缓存
+export const getMonthlyKlineCache = (profileId, year) => {
+  const stmt = db.prepare(`
+    SELECT * FROM monthly_kline_cache
+    WHERE profile_id = ? AND year = ? AND expires_at > ?
+  `);
+
+  const row = stmt.get(profileId, year, new Date().toISOString());
+  if (!row) return null;
+
+  return {
+    id: row.id,
+    profileId: row.profile_id,
+    year: row.year,
+    klineData: JSON.parse(row.kline_data),
+    modelUsed: row.model_used,
+    createdAt: row.created_at,
+    expiresAt: row.expires_at,
+  };
+};
+
+// ============ Daily K-Line Cache ============
+
+// 保存日度K线缓存 (当月61天K线)
+export const saveDailyKlineCache = (data) => {
+  const stmt = db.prepare(`
+    INSERT OR REPLACE INTO daily_kline_cache (
+      id, profile_id, year, month, kline_data, model_used, created_at, expires_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  const now = new Date().toISOString();
+  stmt.run(
+    data.id,
+    data.profileId,
+    data.year,
+    data.month,
+    JSON.stringify(data.klineData),
+    data.modelUsed || null,
+    now,
+    data.expiresAt
+  );
+
+  return { ...data, createdAt: now };
+};
+
+// 获取日度K线缓存
+export const getDailyKlineCache = (profileId, year, month) => {
+  const stmt = db.prepare(`
+    SELECT * FROM daily_kline_cache
+    WHERE profile_id = ? AND year = ? AND month = ? AND expires_at > ?
+  `);
+
+  const row = stmt.get(profileId, year, month, new Date().toISOString());
+  if (!row) return null;
+
+  return {
+    id: row.id,
+    profileId: row.profile_id,
+    year: row.year,
+    month: row.month,
+    klineData: JSON.parse(row.kline_data),
+    modelUsed: row.model_used,
+    createdAt: row.created_at,
+    expiresAt: row.expires_at,
+  };
+};
+
+// 清理所有过期缓存
+export const cleanAllExpiredCache = () => {
+  const now = new Date().toISOString();
+  let totalCleaned = 0;
+
+  // 清理运势缓存
+  const stmt1 = db.prepare('DELETE FROM fortune_cache WHERE expires_at <= ?');
+  totalCleaned += stmt1.run(now).changes;
+
+  // 清理每日运势详情（有过期时间且已过期的）
+  const stmt2 = db.prepare('DELETE FROM daily_fortune_detail WHERE expires_at IS NOT NULL AND expires_at <= ?');
+  totalCleaned += stmt2.run(now).changes;
+
+  // 清理月度K线缓存
+  const stmt3 = db.prepare('DELETE FROM monthly_kline_cache WHERE expires_at <= ?');
+  totalCleaned += stmt3.run(now).changes;
+
+  // 清理日度K线缓存
+  const stmt4 = db.prepare('DELETE FROM daily_kline_cache WHERE expires_at <= ?');
+  totalCleaned += stmt4.run(now).changes;
+
+  return totalCleaned;
+};

@@ -1,0 +1,384 @@
+/**
+ * 并行分析器 - 5个Agent同时工作
+ * 实现渐进式SSE推送，用户感知到的等待时间 = 最快Agent的返回时间
+ */
+import fetch from 'node-fetch';
+import { nanoid } from 'nanoid';
+import {
+  AGENT_PROMPTS,
+  AGENT_CORE_PROMPT,
+  AGENT_KLINE_PROMPT,
+  AGENT_CAREER_PROMPT,
+  AGENT_MARRIAGE_PROMPT,
+  AGENT_CRYPTO_PROMPT,
+} from './agentPrompts.js';
+import { generateFallbackKLine } from './baziCalculator.js';
+
+const DEFAULT_API_BASE_URL = process.env.API_BASE_URL || 'https://ttkk.inping.com/v1';
+const DEFAULT_API_KEY = process.env.API_KEY || 'sk-xl7wmNBKET4xcCdXC47xNlA4I7bPm6NB4SBNQzp8eeJDhLap';
+
+// 为不同Agent分配最适合的模型
+const AGENT_MODEL_ASSIGNMENT = {
+  core: 'claude-sonnet-4-20250514',       // 核心命理 - 逻辑推理强
+  kline: 'gemini-3-pro-preview',          // K线生成 - 数据结构化强
+  career: 'grok-4-auto',                  // 事业财富 - 综合能力
+  marriage: 'claude-haiku-4-5-20251001',  // 婚姻健康 - 快速响应
+  crypto: 'grok-4',                       // 币圈分析 - 币圈知识丰富
+};
+
+// 备用模型列表
+const FALLBACK_MODELS = [
+  'gemini-3-pro-preview',
+  'grok-4-auto',
+  'claude-haiku-4-5-20251001',
+];
+
+/**
+ * 发送SSE事件
+ */
+export const sendSSE = (res, event, data) => {
+  if (!res.writableEnded) {
+    res.write(`event: ${event}\n`);
+    res.write(`data: ${JSON.stringify(data)}\n\n`);
+  }
+};
+
+/**
+ * 单个Agent请求
+ */
+const makeAgentRequest = async (agentType, model, apiBaseUrl, apiKey, systemPrompt, userPrompt, timeoutMs = 120000) => {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    console.log(`[Agent:${agentType}] 使用模型 ${model} 开始请求...`);
+    const startTime = Date.now();
+
+    const response = await fetch(`${apiBaseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      signal: controller.signal,
+      body: JSON.stringify({
+        model: model,
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt },
+        ],
+        temperature: 0.6, // 稍低的温度以保持一致性
+      }),
+    });
+
+    clearTimeout(timeoutId);
+    const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
+
+    if (!response.ok) {
+      const errText = await response.text();
+      console.warn(`[Agent:${agentType}] 请求失败 (${elapsed}s): ${response.status}`);
+      return { success: false, agentType, error: `HTTP ${response.status}`, elapsed };
+    }
+
+    const responseText = await response.text();
+    let jsonResult;
+    try {
+      jsonResult = JSON.parse(responseText);
+    } catch (e) {
+      console.warn(`[Agent:${agentType}] JSON解析失败 (${elapsed}s)`);
+      return { success: false, agentType, error: 'INVALID_API_RESPONSE', elapsed };
+    }
+
+    let content = jsonResult.choices?.[0]?.message?.content;
+    if (!content) {
+      return { success: false, agentType, error: 'EMPTY_RESPONSE', elapsed };
+    }
+
+    // 清理内容
+    content = content.trim();
+    content = content.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+    content = content.replace(/^[\s\S]*?(?=\{)/m, '');
+    if (content.startsWith('```json')) content = content.slice(7);
+    else if (content.startsWith('```')) content = content.slice(3);
+    if (content.endsWith('```')) content = content.slice(0, -3);
+    content = content.trim();
+
+    const jsonStart = content.indexOf('{');
+    const jsonEnd = content.lastIndexOf('}');
+    if (jsonStart !== -1 && jsonEnd !== -1 && jsonEnd > jsonStart) {
+      content = content.slice(jsonStart, jsonEnd + 1);
+    }
+
+    let data;
+    try {
+      data = JSON.parse(content);
+    } catch (parseErr) {
+      console.warn(`[Agent:${agentType}] 内容JSON解析失败 (${elapsed}s): ${content.substring(0, 100)}`);
+      return { success: false, agentType, error: 'INVALID_JSON_FORMAT', elapsed };
+    }
+
+    console.log(`[Agent:${agentType}] ✓ 成功 (${elapsed}s)`);
+    return { success: true, agentType, data, elapsed, model };
+
+  } catch (error) {
+    clearTimeout(timeoutId);
+    if (error.name === 'AbortError') {
+      console.warn(`[Agent:${agentType}] 请求超时`);
+      return { success: false, agentType, error: 'TIMEOUT' };
+    }
+    console.warn(`[Agent:${agentType}] 请求异常: ${error.message}`);
+    return { success: false, agentType, error: error.message };
+  }
+};
+
+/**
+ * 带重试的Agent请求
+ */
+const makeAgentRequestWithRetry = async (agentType, apiBaseUrl, apiKey, systemPrompt, userPrompt, maxRetries = 2) => {
+  const primaryModel = AGENT_MODEL_ASSIGNMENT[agentType] || 'gemini-3-pro-preview';
+  const modelsToTry = [primaryModel, ...FALLBACK_MODELS.filter(m => m !== primaryModel)];
+
+  for (const model of modelsToTry) {
+    for (let attempt = 1; attempt <= maxRetries; attempt++) {
+      const result = await makeAgentRequest(agentType, model, apiBaseUrl, apiKey, systemPrompt, userPrompt);
+      if (result.success) {
+        return result;
+      }
+
+      // 如果是最后一次尝试这个模型，切换到下一个模型
+      if (attempt === maxRetries) {
+        console.warn(`[Agent:${agentType}] 模型 ${model} 失败，尝试备用模型...`);
+      } else {
+        // 等待后重试
+        await new Promise(r => setTimeout(r, 2000));
+      }
+    }
+  }
+
+  return { success: false, agentType, error: 'ALL_ATTEMPTS_FAILED' };
+};
+
+/**
+ * 构建Agent用户提示词
+ */
+const buildAgentUserPrompt = (input, skeletonData, agentType) => {
+  const genderStr = input.gender === 'Male' ? '男 (乾造)' : '女 (坤造)';
+
+  // 精简的时间线数据
+  const timelineStr = JSON.stringify(skeletonData.timeline.slice(0, 30).map(t => ({
+    a: t.age,
+    y: t.year,
+    gz: t.ganZhi,
+    dy: t.daYun
+  })));
+
+  const baseInfo = `
+【命主信息】
+性别：${genderStr}
+姓名：${input.name || '未提供'}
+出生年份：${input.birthYear}年
+出生地点：${input.birthPlace || '未提供'}
+
+【八字四柱】
+年柱：${skeletonData.bazi[0]}
+月柱：${skeletonData.bazi[1]}
+日柱：${skeletonData.bazi[2]}
+时柱：${skeletonData.bazi[3]}
+
+【大运信息】
+起运年龄：${skeletonData.startAge} 岁
+大运顺逆：${skeletonData.direction}
+`;
+
+  // 根据Agent类型添加特定信息
+  switch (agentType) {
+    case 'kline':
+      // K线需要完整的100年时间线
+      const fullTimelineStr = JSON.stringify(skeletonData.timeline.map(t => ({
+        a: t.age,
+        y: t.year,
+        gz: t.ganZhi,
+        dy: t.daYun
+      })));
+      return baseInfo + `\n【待填充的100年时间轴】\n${fullTimelineStr}`;
+
+    case 'core':
+      return baseInfo + `\n【前30年时间轴参考】\n${timelineStr}\n\n请深度分析此八字的核心命理结构。`;
+
+    case 'career':
+      return baseInfo + `\n请专注分析此八字的事业财富运势。`;
+
+    case 'marriage':
+      return baseInfo + `\n请专注分析此八字的婚姻感情和健康状况。`;
+
+    case 'crypto':
+      const currentYear = new Date().getFullYear();
+      return baseInfo + `\n当前年份：${currentYear}\n请专注分析此八字的币圈交易运势和投机潜力。`;
+
+    default:
+      return baseInfo;
+  }
+};
+
+/**
+ * 并行执行5个Agent分析
+ * @param {object} input - 用户输入
+ * @param {object} skeletonData - 时间线骨架
+ * @param {object} res - SSE响应对象
+ * @param {function} onProgress - 进度回调
+ */
+export const runParallelAgents = async (input, skeletonData, res, onProgress) => {
+  const apiBaseUrl = DEFAULT_API_BASE_URL;
+  const apiKey = DEFAULT_API_KEY;
+
+  const agents = [
+    { type: 'core', prompt: AGENT_CORE_PROMPT, priority: 1 },
+    { type: 'kline', prompt: AGENT_KLINE_PROMPT, priority: 2 },
+    { type: 'career', prompt: AGENT_CAREER_PROMPT, priority: 3 },
+    { type: 'marriage', prompt: AGENT_MARRIAGE_PROMPT, priority: 4 },
+    { type: 'crypto', prompt: AGENT_CRYPTO_PROMPT, priority: 5 },
+  ];
+
+  onProgress(`启动 ${agents.length} 个专业Agent并行分析...`);
+
+  const results = {};
+  const completedAgents = [];
+
+  // 创建所有Agent的Promise
+  const agentPromises = agents.map(agent => {
+    const userPrompt = buildAgentUserPrompt(input, skeletonData, agent.type);
+
+    return makeAgentRequestWithRetry(
+      agent.type,
+      apiBaseUrl,
+      apiKey,
+      agent.prompt,
+      userPrompt
+    ).then(result => {
+      if (result.success) {
+        results[agent.type] = result.data;
+        completedAgents.push(agent.type);
+
+        // 立即推送该Agent的结果
+        sendSSE(res, `agent_${agent.type}_complete`, {
+          agentType: agent.type,
+          data: result.data,
+          elapsed: result.elapsed,
+          model: result.model,
+          completedCount: completedAgents.length,
+          totalAgents: agents.length,
+        });
+
+        onProgress(`✓ Agent[${agent.type}] 完成 (${result.elapsed}s) - 已完成 ${completedAgents.length}/${agents.length}`);
+      } else {
+        onProgress(`✗ Agent[${agent.type}] 失败: ${result.error}`);
+        sendSSE(res, `agent_${agent.type}_error`, {
+          agentType: agent.type,
+          error: result.error,
+        });
+      }
+      return result;
+    });
+  });
+
+  // 等待所有Agent完成
+  const allResults = await Promise.allSettled(agentPromises);
+
+  // 汇总结果
+  const successCount = allResults.filter(r => r.status === 'fulfilled' && r.value?.success).length;
+
+  onProgress(`并行分析完成: ${successCount}/${agents.length} 成功`);
+
+  return {
+    success: successCount > 0,
+    results,
+    completedAgents,
+    totalAgents: agents.length,
+    successCount,
+  };
+};
+
+/**
+ * 合并多个Agent的结果为最终分析
+ * @param {object} agentResults - 各Agent返回的结果
+ * @param {object} skeletonData - 时间线骨架数据（用于K线降级）
+ */
+export const mergeAgentResults = (agentResults, skeletonData = null) => {
+  const { core, kline, career, marriage, crypto } = agentResults;
+
+  // K线数据：优先使用AI生成，失败时使用降级算法
+  let chartPoints = [];
+  if (kline?.chartPoints?.length > 0) {
+    chartPoints = kline.chartPoints;
+  } else if (skeletonData) {
+    console.log('[mergeAgentResults] K线Agent失败，使用降级算法生成K线数据');
+    chartPoints = generateFallbackKLine(skeletonData);
+  }
+
+  return {
+    // 基础信息
+    bazi: core?.bazi || [],
+    summary: core?.summary || '命理分析完成',
+    summaryScore: core?.summaryScore || 5,
+
+    // 核心Agent - 性格/六亲/风水
+    personality: core?.personality || '',
+    personalityScore: core?.personalityScore || 5,
+    family: core?.family || '',
+    familyScore: core?.familyScore || 5,
+    fengShui: core?.fengShui || '',
+    fengShuiScore: core?.fengShuiScore || 5,
+
+    // 个人特征
+    appearance: core?.appearance || '',
+    bodyType: core?.bodyType || '',
+    skin: core?.skin || '',
+    characterSummary: core?.characterSummary || '',
+
+    // 事业Agent
+    industry: career?.industry || '',
+    industryScore: career?.industryScore || 5,
+    wealth: career?.wealth || '',
+    wealthScore: career?.wealthScore || 5,
+
+    // 婚姻健康Agent
+    marriage: marriage?.marriage || '',
+    marriageScore: marriage?.marriageScore || 5,
+    health: marriage?.health || '',
+    healthScore: marriage?.healthScore || 5,
+    healthBodyParts: marriage?.healthBodyParts || [],
+
+    // 币圈Agent
+    crypto: crypto?.crypto || '',
+    cryptoScore: crypto?.cryptoScore || 5,
+    cryptoYear: crypto?.cryptoYear || '待定',
+    cryptoStyle: crypto?.cryptoStyle || '现货定投',
+
+    // K线Agent - 使用已计算的chartPoints（含降级逻辑）
+    chartPoints: chartPoints,
+
+    // 运势预测
+    monthlyFortune: core?.monthlyFortune || marriage?.monthlyFortune || '',
+    monthlyHighlights: core?.monthlyHighlights || [],
+    yearlyFortune: core?.yearlyFortune || career?.yearlyFortune || '',
+    yearlyKeyEvents: core?.yearlyKeyEvents || career?.yearlyKeyEvents || [],
+
+    // 幸运元素
+    luckyColors: core?.luckyColors || [],
+    luckyDirections: core?.luckyDirections || [],
+    luckyZodiac: core?.luckyZodiac || [],
+    luckyNumbers: core?.luckyNumbers || [],
+
+    // 重点日期和事件
+    keyDatesThisYear: core?.keyDatesThisYear || [],
+    keyDatesThisMonth: core?.keyDatesThisMonth || [],
+    pastEvents: kline?.pastEvents || core?.pastEvents || [],
+    futureEvents: kline?.futureEvents || core?.futureEvents || [],
+  };
+};
+
+export default {
+  runParallelAgents,
+  mergeAgentResults,
+  sendSSE,
+};
