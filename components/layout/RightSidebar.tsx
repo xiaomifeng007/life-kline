@@ -1,14 +1,14 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Calendar, TrendingUp, Star, ChevronRight } from 'lucide-react';
+import { Calendar, TrendingUp, Star, ChevronRight, Save, User, AlertCircle, Check, X } from 'lucide-react';
 import { CTACard } from '../widgets/CTACard';
-import { UserCard } from '../widgets/UserCard';
 import { TrendingCard } from '../widgets/TrendingCard';
 import { CommunityCard } from '../widgets/CommunityCard';
 import { DailyFortuneCard } from '../fortune/DailyFortuneCard';
 import { ProfileInfo } from '../fortune/ProfileQuickSwitch';
 
 const PROFILES_STORAGE_KEY = 'lifekline_profiles';
+const HISTORY_STORAGE_KEY = 'lifekline_history';
 
 interface UserProfile {
   id: string;
@@ -20,6 +20,96 @@ interface UserProfile {
   dayPillar?: string;
   hourPillar?: string;
 }
+
+interface CurrentCalculation {
+  name?: string;
+  birthYear?: string;
+  gender?: string;
+  yearPillar: string;
+  monthPillar: string;
+  dayPillar: string;
+  hourPillar: string;
+}
+
+// 保存当前命盘提示组件
+const SaveCurrentBaziPrompt: React.FC<{
+  currentBazi: CurrentCalculation;
+  onSave: (name: string) => void;
+  onDismiss: () => void;
+}> = ({ currentBazi, onSave, onDismiss }) => {
+  const [showInput, setShowInput] = useState(false);
+  const [profileName, setProfileName] = useState(currentBazi.name || '');
+  const [saving, setSaving] = useState(false);
+
+  const handleSave = () => {
+    if (!profileName.trim()) return;
+    setSaving(true);
+    onSave(profileName.trim());
+  };
+
+  if (!showInput) {
+    return (
+      <div className="bg-gradient-to-br from-amber-50 to-orange-50 border border-amber-200 rounded-xl p-4">
+        <div className="flex items-start gap-3">
+          <div className="p-2 bg-amber-100 rounded-lg">
+            <AlertCircle className="w-5 h-5 text-amber-600" />
+          </div>
+          <div className="flex-1">
+            <h4 className="font-semibold text-gray-800 text-sm mb-1">保存当前命盘</h4>
+            <p className="text-xs text-gray-600 mb-3">
+              检测到您刚完成一次测算，是否将此八字保存为档案以便查看运势?
+            </p>
+            <div className="text-xs text-gray-500 mb-3 bg-white/50 rounded-lg p-2">
+              <span className="font-medium">八字：</span>
+              {currentBazi.yearPillar} {currentBazi.monthPillar} {currentBazi.dayPillar} {currentBazi.hourPillar}
+            </div>
+            <div className="flex gap-2">
+              <button
+                onClick={() => setShowInput(true)}
+                className="flex-1 py-2 bg-amber-500 hover:bg-amber-600 text-white text-sm font-medium rounded-lg flex items-center justify-center gap-1.5"
+              >
+                <Save className="w-4 h-4" />
+                保存档案
+              </button>
+              <button
+                onClick={onDismiss}
+                className="px-3 py-2 text-gray-500 hover:text-gray-700 text-sm"
+              >
+                暂不
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="bg-gradient-to-br from-amber-50 to-orange-50 border border-amber-200 rounded-xl p-4">
+      <div className="flex items-center justify-between mb-3">
+        <h4 className="font-semibold text-gray-800 text-sm">为此命盘取个名字</h4>
+        <button onClick={() => setShowInput(false)} className="p-1 hover:bg-amber-100 rounded">
+          <X className="w-4 h-4 text-gray-500" />
+        </button>
+      </div>
+      <input
+        type="text"
+        value={profileName}
+        onChange={(e) => setProfileName(e.target.value)}
+        placeholder="如：我自己、小明、张三..."
+        className="w-full px-3 py-2 border border-amber-200 rounded-lg text-sm mb-3 focus:outline-none focus:ring-2 focus:ring-amber-300"
+        autoFocus
+      />
+      <button
+        onClick={handleSave}
+        disabled={!profileName.trim() || saving}
+        className="w-full py-2 bg-amber-500 hover:bg-amber-600 disabled:bg-gray-300 text-white text-sm font-medium rounded-lg flex items-center justify-center gap-1.5"
+      >
+        {saving ? '保存中...' : <><Check className="w-4 h-4" />确认保存</>}
+      </button>
+    </div>
+  );
+};
 
 interface DailyFortuneData {
   date: string;
@@ -41,6 +131,7 @@ interface RightSidebarProps {
   onLogin: () => void;
   onLogout: () => void;
   onGenerate: () => void;
+  isAnalysisPanelOpen?: boolean; // 当命盘分析报告展开时隐藏
 }
 
 // 月度运势卡片组件
@@ -241,19 +332,104 @@ const RightSidebar: React.FC<RightSidebarProps> = ({
   onLogin,
   onLogout,
   onGenerate,
+  isAnalysisPanelOpen = false,
 }) => {
   const navigate = useNavigate();
   const [currentProfile, setCurrentProfile] = useState<UserProfile | null>(null);
   const [allProfiles, setAllProfiles] = useState<ProfileInfo[]>([]);
+  const [currentCalculation, setCurrentCalculation] = useState<CurrentCalculation | null>(null);
+  const [showSavePrompt, setShowSavePrompt] = useState(false);
+  const [savePromptDismissed, setSavePromptDismissed] = useState(false);
 
-  // Load all profiles from localStorage
-  const loadProfiles = useCallback(() => {
-    if (typeof window !== 'undefined') {
+  // Load current calculation from history
+  const loadCurrentCalculation = useCallback(() => {
+    try {
+      const historyData = localStorage.getItem(HISTORY_STORAGE_KEY);
+      if (historyData) {
+        const history = JSON.parse(historyData);
+        if (history.length > 0) {
+          const latest = history[0];
+          if (latest.input?.yearPillar && latest.input?.monthPillar && latest.input?.dayPillar && latest.input?.hourPillar) {
+            setCurrentCalculation({
+              name: latest.input.name,
+              birthYear: latest.input.birthYear,
+              gender: latest.input.gender,
+              yearPillar: latest.input.yearPillar,
+              monthPillar: latest.input.monthPillar,
+              dayPillar: latest.input.dayPillar,
+              hourPillar: latest.input.hourPillar,
+            });
+          }
+        }
+      }
+    } catch {
+      setCurrentCalculation(null);
+    }
+  }, []);
+
+  // Load all profiles from API (logged in) or localStorage (not logged in)
+  const loadProfiles = useCallback(async () => {
+    if (typeof window === 'undefined') return;
+
+    try {
+      if (isLoggedIn) {
+        // Fetch from API when logged in
+        const response = await fetch('/api/profiles', {
+          credentials: 'include',
+        });
+        if (response.ok) {
+          const data = await response.json();
+          const profileInfos: ProfileInfo[] = data.profiles.map((p: any) => ({
+            id: p.id,
+            name: p.name,
+            yearPillar: p.yearPillar || '',
+            monthPillar: p.monthPillar || '',
+            dayPillar: p.dayPillar || '',
+            hourPillar: p.hourPillar || '',
+            isDefault: p.isDefault,
+          }));
+          setAllProfiles(profileInfos);
+
+          // Set default profile as current if no current profile selected
+          const defaultProfile = profileInfos.find(p => p.isDefault);
+          if (defaultProfile && !currentProfile) {
+            const fullProfile: UserProfile = {
+              id: defaultProfile.id,
+              name: defaultProfile.name,
+              gender: '',
+              birthYear: 0,
+              yearPillar: defaultProfile.yearPillar,
+              monthPillar: defaultProfile.monthPillar,
+              dayPillar: defaultProfile.dayPillar,
+              hourPillar: defaultProfile.hourPillar,
+            };
+            setCurrentProfile(fullProfile);
+            localStorage.setItem('lifekline_current_profile', JSON.stringify(fullProfile));
+          }
+          return;
+        }
+      }
+
+      // Fallback to localStorage when not logged in or API fails
+      const saved = localStorage.getItem(PROFILES_STORAGE_KEY);
+      if (saved) {
+        const profiles = JSON.parse(saved);
+        const profileInfos: ProfileInfo[] = profiles.map((p: UserProfile) => ({
+          id: p.id,
+          name: p.name,
+          yearPillar: p.yearPillar || '',
+          monthPillar: p.monthPillar || '',
+          dayPillar: p.dayPillar || '',
+          hourPillar: p.hourPillar || '',
+        }));
+        setAllProfiles(profileInfos);
+      }
+    } catch {
+      // Fallback to localStorage on error
       try {
         const saved = localStorage.getItem(PROFILES_STORAGE_KEY);
         if (saved) {
           const profiles = JSON.parse(saved);
-          // Convert to ProfileInfo format
           const profileInfos: ProfileInfo[] = profiles.map((p: UserProfile) => ({
             id: p.id,
             name: p.name,
@@ -268,7 +444,7 @@ const RightSidebar: React.FC<RightSidebarProps> = ({
         setAllProfiles([]);
       }
     }
-  }, []);
+  }, [isLoggedIn, currentProfile]);
 
   // Load current profile from localStorage
   const loadCurrentProfile = useCallback(() => {
@@ -287,6 +463,7 @@ const RightSidebar: React.FC<RightSidebarProps> = ({
   useEffect(() => {
     loadProfiles();
     loadCurrentProfile();
+    loadCurrentCalculation();
 
     // Listen for storage changes (profile selection in other components)
     const handleStorageChange = (e: StorageEvent) => {
@@ -294,6 +471,8 @@ const RightSidebar: React.FC<RightSidebarProps> = ({
         loadCurrentProfile();
       } else if (e.key === PROFILES_STORAGE_KEY) {
         loadProfiles();
+      } else if (e.key === HISTORY_STORAGE_KEY) {
+        loadCurrentCalculation();
       }
     };
 
@@ -304,13 +483,27 @@ const RightSidebar: React.FC<RightSidebarProps> = ({
       loadCurrentProfile();
       loadProfiles();
     };
+    const handleHistoryChange = () => {
+      loadCurrentCalculation();
+    };
     window.addEventListener('profileChanged', handleProfileChange);
+    window.addEventListener('storage', handleHistoryChange);
 
     return () => {
       window.removeEventListener('storage', handleStorageChange);
       window.removeEventListener('profileChanged', handleProfileChange);
+      window.removeEventListener('storage', handleHistoryChange);
     };
-  }, [loadProfiles, loadCurrentProfile]);
+  }, [loadProfiles, loadCurrentProfile, loadCurrentCalculation, isLoggedIn]);
+
+  // Show save prompt when we have a calculation but no profiles
+  useEffect(() => {
+    if (currentCalculation && allProfiles.length === 0 && !savePromptDismissed && !currentProfile) {
+      setShowSavePrompt(true);
+    } else {
+      setShowSavePrompt(false);
+    }
+  }, [currentCalculation, allProfiles.length, savePromptDismissed, currentProfile]);
 
   // Handle profile change
   const handleProfileChange = useCallback((profileId: string) => {
@@ -337,6 +530,86 @@ const RightSidebar: React.FC<RightSidebarProps> = ({
   const handleManageProfiles = useCallback(() => {
     navigate('/dashboard?tab=profiles');
   }, [navigate]);
+
+  // Handle save current bazi to profile
+  const handleSaveCurrentBazi = useCallback(async (name: string) => {
+    if (!currentCalculation) return;
+
+    try {
+      if (isLoggedIn) {
+        // Save to API when logged in
+        const response = await fetch('/api/profiles', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify({
+            name,
+            gender: currentCalculation.gender || 'male',
+            birthYear: parseInt(currentCalculation.birthYear || '1990', 10),
+            yearPillar: currentCalculation.yearPillar,
+            monthPillar: currentCalculation.monthPillar,
+            dayPillar: currentCalculation.dayPillar,
+            hourPillar: currentCalculation.hourPillar,
+            isDefault: true, // Set as default
+          }),
+        });
+
+        if (response.ok) {
+          const data = await response.json();
+          const newProfile: UserProfile = {
+            id: data.profile.id,
+            name: data.profile.name,
+            gender: data.profile.gender || '',
+            birthYear: data.profile.birthYear || 0,
+            yearPillar: data.profile.yearPillar,
+            monthPillar: data.profile.monthPillar,
+            dayPillar: data.profile.dayPillar,
+            hourPillar: data.profile.hourPillar,
+          };
+
+          // Set as current profile
+          setCurrentProfile(newProfile);
+          localStorage.setItem('lifekline_current_profile', JSON.stringify(newProfile));
+
+          // Refresh profiles list
+          loadProfiles();
+          setShowSavePrompt(false);
+
+          // Dispatch event
+          window.dispatchEvent(new Event('profileChanged'));
+          return;
+        }
+      }
+
+      // Fallback to localStorage when not logged in or API fails
+      const newProfile: UserProfile = {
+        id: `profile_${Date.now()}`,
+        name,
+        gender: currentCalculation.gender || '',
+        birthYear: parseInt(currentCalculation.birthYear || '0', 10),
+        yearPillar: currentCalculation.yearPillar,
+        monthPillar: currentCalculation.monthPillar,
+        dayPillar: currentCalculation.dayPillar,
+        hourPillar: currentCalculation.hourPillar,
+      };
+
+      const existingProfiles = JSON.parse(localStorage.getItem(PROFILES_STORAGE_KEY) || '[]');
+      localStorage.setItem(PROFILES_STORAGE_KEY, JSON.stringify([...existingProfiles, newProfile]));
+
+      // Set as current profile
+      localStorage.setItem('lifekline_current_profile', JSON.stringify(newProfile));
+
+      // Refresh state
+      loadProfiles();
+      setCurrentProfile(newProfile);
+      setShowSavePrompt(false);
+
+      // Dispatch event
+      window.dispatchEvent(new Event('profileChanged'));
+    } catch (err) {
+      console.error('Failed to save profile:', err);
+    }
+  }, [currentCalculation, isLoggedIn, loadProfiles]);
 
   // Sample trending data
   const trendingCases = [
@@ -370,7 +643,16 @@ const RightSidebar: React.FC<RightSidebarProps> = ({
   };
 
   return (
-    <div className="space-y-4">
+    <div className={`space-y-4 transition-opacity duration-200 ${isAnalysisPanelOpen ? 'opacity-0 pointer-events-none' : 'opacity-100'}`}>
+      {/* Save Current Bazi Prompt - Show when no profiles but has calculation */}
+      {showSavePrompt && currentCalculation && (
+        <SaveCurrentBaziPrompt
+          currentBazi={currentCalculation}
+          onSave={handleSaveCurrentBazi}
+          onDismiss={() => setSavePromptDismissed(true)}
+        />
+      )}
+
       {/* Daily Fortune Card - Priority 1 */}
       <DailyFortuneCard
         profileId={currentProfile?.id || null}
@@ -398,14 +680,6 @@ const RightSidebar: React.FC<RightSidebarProps> = ({
 
       {/* CTA Card */}
       <CTACard onGenerate={onGenerate} />
-
-      {/* User Card */}
-      <UserCard
-        isLoggedIn={isLoggedIn}
-        userInfo={userInfo ? { email: userInfo.email, credits: userInfo.points } : undefined}
-        onLogin={onLogin}
-        onLogout={onLogout}
-      />
 
       {/* Trending */}
       <TrendingCard

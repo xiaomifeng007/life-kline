@@ -4,13 +4,17 @@ import LeftNav from './LeftNav';
 import MobileNav from './MobileNav';
 import RightSidebar from './RightSidebar';
 import { useSidebar, SIDEBAR_WIDTH_EXPANDED, SIDEBAR_WIDTH_COLLAPSED } from '../../contexts/SidebarContext';
-import { Star, Calendar, TrendingUp, User, Sparkles } from 'lucide-react';
+import { Star, Calendar, TrendingUp, User, Sparkles, ChevronLeft, ChevronRight } from 'lucide-react';
+import { LifeDestinyResult, UserInput } from '../../types';
 
 interface AppShellProps {
   isLoggedIn: boolean;
   userInfo: { email: string; points: number } | null;
   onLoginClick: () => void;
   onLogout: () => void;
+  onHistorySelect?: (result: LifeDestinyResult, input: UserInput) => void;
+  onNewCalculation?: () => void;
+  isAnalysisPanelOpen?: boolean;
 }
 
 // Mini sidebar component for collapsed state
@@ -60,10 +64,13 @@ const AppShell: React.FC<AppShellProps> = ({
   userInfo,
   onLoginClick,
   onLogout,
+  onHistorySelect,
+  onNewCalculation,
+  isAnalysisPanelOpen = false,
 }) => {
   const navigate = useNavigate();
   const location = useLocation();
-  const { isExpanded, isHovered, isCollapsible, setIsHovered, sidebarWidth } = useSidebar();
+  const { isExpanded, isHovered, isCollapsible, setIsHovered, sidebarWidth, toggleExpanded } = useSidebar();
 
   // Check if on homepage
   const isHomepage = location.pathname === '/' || location.pathname === '/home';
@@ -88,6 +95,8 @@ const AppShell: React.FC<AppShellProps> = ({
               userInfo={userInfo}
               onLoginClick={onLoginClick}
               onLogout={onLogout}
+              onHistorySelect={onHistorySelect}
+              onNewCalculation={onNewCalculation}
             />
           </div>
         </aside>
@@ -113,6 +122,21 @@ const AppShell: React.FC<AppShellProps> = ({
             onMouseEnter={() => isCollapsible && setIsHovered(true)}
             onMouseLeave={() => isCollapsible && setIsHovered(false)}
           >
+            {/* Collapse/Expand Toggle Button */}
+            {isCollapsible && (
+              <button
+                onClick={toggleExpanded}
+                className="absolute left-0 top-1/2 -translate-y-1/2 -translate-x-1/2 z-50 w-6 h-12 bg-white border border-gray-200 rounded-full shadow-md hover:shadow-lg hover:bg-gray-50 flex items-center justify-center transition-all duration-200"
+                title={isExpanded || isHovered ? '收起侧边栏' : '展开侧边栏'}
+              >
+                {isExpanded || isHovered ? (
+                  <ChevronRight className="w-4 h-4 text-gray-500" />
+                ) : (
+                  <ChevronLeft className="w-4 h-4 text-gray-500" />
+                )}
+              </button>
+            )}
+
             {/* Full Sidebar Content */}
             <div
               className={`p-4 transition-opacity duration-200 ${
@@ -125,6 +149,7 @@ const AppShell: React.FC<AppShellProps> = ({
                 onLogin={onLoginClick}
                 onLogout={onLogout}
                 onGenerate={handleGenerate}
+                isAnalysisPanelOpen={isAnalysisPanelOpen}
               />
             </div>
 

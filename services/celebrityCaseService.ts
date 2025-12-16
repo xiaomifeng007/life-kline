@@ -1,7 +1,16 @@
 // Celebrity Case Service
 // 名人案例管理服务 - 用于获取名人案例和计算相似度
 
-import { CelebrityCase, CelebrityCategory, BaziSimilarity } from '../types';
+import {
+  CelebrityCase,
+  CelebrityCategory,
+  BaziSimilarity,
+  CaseHighlight,
+  CelebrityAnalysisData,
+  CelebrityScores,
+  CelebrityFinancialData,
+  CelebrityHonor,
+} from '../types';
 
 // Category labels for display
 export const CELEBRITY_CATEGORY_LABELS: Record<CelebrityCategory, string> = {
@@ -31,6 +40,42 @@ export const CELEBRITY_CATEGORY_ICONS: Record<CelebrityCategory, string> = {
 };
 
 /**
+ * Map API response (snake_case) to frontend type (camelCase)
+ */
+function mapCelebrityCase(item: any): CelebrityCase {
+  return {
+    id: item.id,
+    name: item.name,
+    nameCn: item.name_cn || item.nameCn,
+    category: item.category,
+    categoryCn: item.category_cn || item.categoryCn,
+    birthDate: item.birth_date || item.birthDate,
+    birthLocation: {
+      city: item.birth_location_city || item.birthLocation?.city || '',
+      lat: item.birth_location_lat || item.birthLocation?.lat || 0,
+      lng: item.birth_location_lng || item.birthLocation?.lng || 0,
+    },
+    description: item.description,
+    tags: typeof item.tags === 'string' ? JSON.parse(item.tags) : (item.tags || []),
+    yearPillar: item.year_pillar || item.yearPillar,
+    monthPillar: item.month_pillar || item.monthPillar,
+    dayPillar: item.day_pillar || item.dayPillar,
+    hourPillar: item.hour_pillar || item.hourPillar,
+    chartData: typeof item.chart_data === 'string' ? JSON.parse(item.chart_data) : (item.chart_data || item.chartData || []),
+    highlights: typeof item.highlights === 'string' ? JSON.parse(item.highlights) : (item.highlights || []),
+    hotnessScore: item.hotness_score || item.hotnessScore || 0,
+    viewCount: item.view_count || item.viewCount || 0,
+    // New analysis fields
+    analysisData: item.analysisData || (item.analysis_data ? (typeof item.analysis_data === 'string' ? JSON.parse(item.analysis_data) : item.analysis_data) : undefined),
+    scores: item.scores || (item.scores ? (typeof item.scores === 'string' ? JSON.parse(item.scores) : item.scores) : undefined),
+    financialData: item.financialData || (item.financial_data ? (typeof item.financial_data === 'string' ? JSON.parse(item.financial_data) : item.financial_data) : undefined),
+    honors: item.honors || (item.honors ? (typeof item.honors === 'string' ? JSON.parse(item.honors) : item.honors) : undefined),
+    analysisGeneratedAt: item.analysis_generated_at || item.analysisGeneratedAt,
+    analysisVersion: item.analysis_version || item.analysisVersion,
+  };
+}
+
+/**
  * Get all celebrity cases with optional category filter
  */
 export async function getCelebrityCases(
@@ -48,7 +93,8 @@ export async function getCelebrityCases(
     throw new Error('Failed to fetch celebrity cases');
   }
   const data = await response.json();
-  return data.cases;
+  // API returns 'items', map to frontend expected format
+  return (data.items || data.cases || []).map(mapCelebrityCase);
 }
 
 /**
@@ -63,7 +109,7 @@ export async function getTrendingCelebrityCases(limit = 5): Promise<CelebrityCas
     throw new Error('Failed to fetch trending celebrity cases');
   }
   const data = await response.json();
-  return data.cases;
+  return (data.items || data.cases || []).map(mapCelebrityCase);
 }
 
 /**
@@ -76,7 +122,8 @@ export async function getCelebrityCaseById(id: string): Promise<CelebrityCase | 
     throw new Error('Failed to fetch celebrity case');
   }
   const data = await response.json();
-  return data.case;
+  const item = data.case || data.item || data;
+  return item ? mapCelebrityCase(item) : null;
 }
 
 /**
@@ -155,4 +202,56 @@ export function getSimilarityLevel(score: number): {
   } else {
     return { level: 'low', label: '差异较大', color: 'text-gray-500' };
   }
+}
+
+/**
+ * Response type for full analysis API
+ */
+export interface CelebrityCaseFullResponse {
+  case: CelebrityCase;
+  fromCache: boolean;
+  generatedAt?: string;
+  model?: string;
+  elapsed?: string;
+  analysisError?: string;
+}
+
+/**
+ * Get a celebrity case with full analysis (generates on-demand if missing)
+ */
+export async function getCelebrityCaseWithAnalysis(
+  id: string,
+  regenerate = false
+): Promise<CelebrityCaseFullResponse> {
+  const params = new URLSearchParams();
+  if (regenerate) params.append('regenerate', 'true');
+
+  const url = `/api/celebrity-cases/${encodeURIComponent(id)}/full${params.toString() ? `?${params}` : ''}`;
+  const response = await fetch(url);
+
+  if (!response.ok) {
+    if (response.status === 404) {
+      throw new Error('Celebrity case not found');
+    }
+    throw new Error('Failed to fetch celebrity case with analysis');
+  }
+
+  const data = await response.json();
+  const caseItem = data.case || data.item || data;
+
+  return {
+    case: mapCelebrityCase(caseItem),
+    fromCache: data.fromCache || false,
+    generatedAt: data.generatedAt,
+    model: data.model,
+    elapsed: data.elapsed,
+    analysisError: data.analysisError,
+  };
+}
+
+/**
+ * Check if a category is company/project type
+ */
+export function isCompanyCategory(category: CelebrityCategory): boolean {
+  return ['corporate_fate', 'ai_tech', 'crypto_macro'].includes(category);
 }

@@ -1,8 +1,9 @@
-import React, { useState, useEffect, lazy, Suspense } from 'react';
+import React, { useState, useEffect, lazy, Suspense, useCallback } from 'react';
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import { Loader2, X, LogIn, UserPlus } from 'lucide-react';
 import AppShell from './components/layout/AppShell';
 import { SidebarProvider } from './contexts/SidebarContext';
+import { LifeDestinyResult, UserInput } from './types';
 
 // Lazy load page components
 const HomePage = lazy(() => import('./pages/HomePage'));
@@ -214,6 +215,29 @@ const App: React.FC = () => {
   const [authModalMode, setAuthModalMode] = useState<'login' | 'register'>('register');
   const [showUserMenu, setShowUserMenu] = useState(false);
 
+  // History selection state (for LeftNav → HomePage communication)
+  const [historyResult, setHistoryResult] = useState<LifeDestinyResult | null>(null);
+  const [historyInput, setHistoryInput] = useState<UserInput | null>(null);
+
+  // Analysis panel state (for HomePage → RightSidebar communication)
+  const [isAnalysisPanelOpen, setIsAnalysisPanelOpen] = useState(false);
+
+  // History handlers
+  const handleHistorySelect = useCallback((result: LifeDestinyResult, input: UserInput) => {
+    setHistoryResult(result);
+    setHistoryInput(input);
+  }, []);
+
+  const handleClearHistory = useCallback(() => {
+    setHistoryResult(null);
+    setHistoryInput(null);
+  }, []);
+
+  const handleNewCalculation = useCallback(() => {
+    setHistoryResult(null);
+    setHistoryInput(null);
+  }, []);
+
   // Check auth status
   useEffect(() => {
     const checkAuth = async () => {
@@ -312,6 +336,9 @@ const App: React.FC = () => {
               userInfo={userInfo}
               onLoginClick={openLoginModal}
               onLogout={handleLogout}
+              onHistorySelect={handleHistorySelect}
+              onNewCalculation={handleNewCalculation}
+              isAnalysisPanelOpen={isAnalysisPanelOpen}
             />
           }
         >
@@ -327,6 +354,10 @@ const App: React.FC = () => {
                   setUserInfo={setUserInfo}
                   openRegisterModal={openRegisterModal}
                   refreshUserInfo={refreshUserInfo}
+                  historyResult={historyResult}
+                  historyInput={historyInput}
+                  onClearHistory={handleClearHistory}
+                  onAnalysisPanelChange={setIsAnalysisPanelOpen}
                 />
               </Suspense>
             }

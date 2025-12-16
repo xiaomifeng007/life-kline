@@ -14,7 +14,7 @@ export default defineConfig(({ mode }) => {
         brotliSize: true
       })
     ],
-    base: './',
+    base: '/',
     server: {
       proxy: {
         '/api': 'http://localhost:3000',

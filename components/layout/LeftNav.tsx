@@ -1,21 +1,158 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
-import { Sparkles, Home, BookOpen, FolderOpen, Send, User, Coins, LogIn, UserPlus, LogOut, LayoutDashboard } from 'lucide-react';
+import {
+  Sparkles,
+  Home,
+  BookOpen,
+  FolderOpen,
+  Send,
+  User,
+  Coins,
+  LogIn,
+  UserPlus,
+  LogOut,
+  LayoutDashboard,
+  History,
+  ChevronDown,
+  ChevronRight,
+  Plus,
+  Trash2,
+} from 'lucide-react';
+import { LifeDestinyResult, UserInput } from '../../types';
+
+interface HistoryItem {
+  id: string;
+  createdAt: string;
+  cost: number;
+  input: UserInput;
+  result: LifeDestinyResult;
+}
 
 interface LeftNavProps {
   isLoggedIn: boolean;
   userInfo: { email: string; points: number } | null;
   onLoginClick: () => void;
   onLogout: () => void;
+  onHistorySelect?: (result: LifeDestinyResult, input: UserInput) => void;
+  onNewCalculation?: () => void;
 }
+
+const HISTORY_STORAGE_KEY = 'lifekline_history';
+
+const getLocalHistory = (): HistoryItem[] => {
+  try {
+    const data = localStorage.getItem(HISTORY_STORAGE_KEY);
+    return data ? JSON.parse(data) : [];
+  } catch {
+    return [];
+  }
+};
+
+const deleteLocalHistoryItem = (id: string) => {
+  try {
+    const history = getLocalHistory();
+    const updated = history.filter(item => item.id !== id);
+    localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(updated));
+    return updated;
+  } catch {
+    return [];
+  }
+};
 
 const LeftNav: React.FC<LeftNavProps> = ({
   isLoggedIn,
   userInfo,
   onLoginClick,
   onLogout,
+  onHistorySelect,
+  onNewCalculation,
 }) => {
   const location = useLocation();
+  const isHomePage = location.pathname === '/';
+
+  // History state
+  const [history, setHistory] = useState<HistoryItem[]>([]);
+  const [historyExpanded, setHistoryExpanded] = useState(false);
+  const [loading, setLoading] = useState(false);
+
+  const fetchHistory = async () => {
+    setLoading(true);
+    try {
+      if (isLoggedIn) {
+        const response = await fetch('/api/history', { credentials: 'include' });
+        if (response.ok) {
+          const data = await response.json();
+          const items = data.items || [];
+          const fullHistory: HistoryItem[] = [];
+
+          for (const item of items.slice(0, 10)) {
+            try {
+              const detailRes = await fetch(`/api/history/${item.id}`, { credentials: 'include' });
+              if (detailRes.ok) {
+                const detail = await detailRes.json();
+                if (detail.item?.input && detail.item?.result) {
+                  fullHistory.push(detail.item);
+                }
+              }
+            } catch {
+              // Skip
+            }
+          }
+
+          const localHistory = getLocalHistory();
+          const mergedHistory = [...fullHistory, ...localHistory]
+            .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+            .slice(0, 20);
+          setHistory(mergedHistory);
+        } else {
+          setHistory(getLocalHistory());
+        }
+      } else {
+        setHistory(getLocalHistory());
+      }
+    } catch {
+      setHistory(getLocalHistory());
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchHistory();
+  }, [isLoggedIn]);
+
+  useEffect(() => {
+    const handleStorage = () => setHistory(getLocalHistory());
+    window.addEventListener('storage', handleStorage);
+    return () => window.removeEventListener('storage', handleStorage);
+  }, []);
+
+  const handleDelete = (id: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (confirm('确定要删除这条记录吗？')) {
+      const updated = deleteLocalHistoryItem(id);
+      setHistory(updated);
+    }
+  };
+
+  const formatDate = (dateStr: string) => {
+    const date = new Date(dateStr);
+    const now = new Date();
+    const diffMs = now.getTime() - date.getTime();
+    const diffMins = Math.floor(diffMs / 60000);
+    const diffHours = Math.floor(diffMins / 60);
+    const diffDays = Math.floor(diffHours / 24);
+
+    if (diffMins < 1) return '刚刚';
+    if (diffMins < 60) return `${diffMins}分钟前`;
+    if (diffHours < 24) return `${diffHours}小时前`;
+    if (diffDays < 7) return `${diffDays}天前`;
+
+    return date.toLocaleDateString('zh-CN', { month: 'short', day: 'numeric' });
+  };
+
+  const displayHistory = historyExpanded ? history : history.slice(0, 3);
+
   return (
     <div className="flex flex-col h-full p-4">
       {/* Logo with Pro Badge */}
@@ -35,7 +172,7 @@ const LeftNav: React.FC<LeftNavProps> = ({
       </NavLink>
 
       {/* Navigation Items */}
-      <nav className="flex-1 space-y-2">
+      <nav className="flex-1 space-y-2 overflow-y-auto">
         <NavLink
           to="/"
           className={({ isActive }) =>
@@ -105,6 +242,81 @@ const LeftNav: React.FC<LeftNavProps> = ({
           <Send className="w-6 h-6" />
           <span className="text-lg font-medium">Telegram社群</span>
         </a>
+
+        {/* History Section - Only on homepage */}
+        {isHomePage && history.length > 0 && (
+          <div className="mt-4 pt-4 border-t border-gray-200">
+            {/* History Header */}
+            <button
+              onClick={() => setHistoryExpanded(!historyExpanded)}
+              className="w-full flex items-center justify-between px-2 py-2 text-gray-600 hover:text-gray-800"
+            >
+              <div className="flex items-center gap-2">
+                <History className="w-4 h-4" />
+                <span className="text-sm font-medium">测算历史</span>
+                <span className="text-xs text-gray-400">({history.length})</span>
+              </div>
+              {historyExpanded ? (
+                <ChevronDown className="w-4 h-4" />
+              ) : (
+                <ChevronRight className="w-4 h-4" />
+              )}
+            </button>
+
+            {/* New Calculation Button */}
+            {onNewCalculation && (
+              <button
+                onClick={onNewCalculation}
+                className="w-full flex items-center justify-center gap-2 px-3 py-2 mt-2 bg-gradient-to-r from-indigo-500 to-purple-500 text-white rounded-lg hover:from-indigo-600 hover:to-purple-600 transition-all text-sm font-medium"
+              >
+                <Plus className="w-4 h-4" />
+                新建测算
+              </button>
+            )}
+
+            {/* History List */}
+            <div className="mt-2 space-y-1">
+              {displayHistory.map((item) => (
+                <div
+                  key={item.id}
+                  className="group relative"
+                >
+                  <button
+                    onClick={() => onHistorySelect && item.result && item.input && onHistorySelect(item.result, item.input)}
+                    className="w-full flex items-center gap-2 px-3 py-2 text-left rounded-lg hover:bg-gray-100 transition-colors"
+                  >
+                    <User className="w-4 h-4 text-gray-400 flex-shrink-0" />
+                    <div className="flex-1 min-w-0">
+                      <div className="text-sm font-medium text-gray-800 truncate">
+                        {item.input?.name || '匿名'}
+                      </div>
+                      <div className="text-xs text-gray-500">
+                        {formatDate(item.createdAt)}
+                      </div>
+                    </div>
+                  </button>
+                  {/* Delete button */}
+                  <button
+                    onClick={(e) => handleDelete(item.id, e)}
+                    className="absolute right-1 top-1/2 -translate-y-1/2 p-1 opacity-0 group-hover:opacity-100 hover:bg-red-100 rounded transition-all"
+                  >
+                    <Trash2 className="w-3 h-3 text-red-500" />
+                  </button>
+                </div>
+              ))}
+            </div>
+
+            {/* Expand/Collapse */}
+            {history.length > 3 && (
+              <button
+                onClick={() => setHistoryExpanded(!historyExpanded)}
+                className="w-full text-center text-xs text-indigo-600 hover:text-indigo-700 py-2"
+              >
+                {historyExpanded ? '收起' : `查看全部 ${history.length} 条`}
+              </button>
+            )}
+          </div>
+        )}
       </nav>
 
       {/* User Status Section */}

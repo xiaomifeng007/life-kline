@@ -1,17 +1,38 @@
-import React, { useState, useEffect, lazy, Suspense } from 'react';
+import React, { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import { ArrowLeft, Star, Loader2, Share2, Eye, Calendar, MapPin, Sparkles } from 'lucide-react';
+import {
+  ArrowLeft,
+  Star,
+  Loader2,
+  Share2,
+  Eye,
+  Calendar,
+  MapPin,
+  Sparkles,
+  RefreshCw,
+  Image as ImageIcon,
+} from 'lucide-react';
 import SEO from '../components/SEO';
 import {
-  getCelebrityCaseById,
+  getCelebrityCaseWithAnalysis,
   calculateSimilarity,
   getCategoryName,
   getCategoryColors,
+  isCompanyCategory,
+  CelebrityCaseFullResponse,
 } from '../services/celebrityCaseService';
 import { CelebrityCase, BaziSimilarity } from '../types';
 import { BaziComparisonPanel } from '../components/cases/BaziComparisonPanel';
 import { SimilarityBadge } from '../components/widgets/SimilarityBadge';
 import { KnowledgeTerm } from '../components/cases/KnowledgeTerm';
+import {
+  CopyrightNotice,
+  CelebrityScoresPanel,
+  CelebrityFinancialCard,
+  CelebrityAnalysisResult,
+  CelebritySharePanel,
+  CelebrityPoster,
+} from '../components/celebrity';
 
 // Lazy load the chart component
 const LifeKLineChart = lazy(() => import('../components/LifeKLineChart'));
@@ -22,11 +43,38 @@ const LoadingFallback = () => (
   </div>
 );
 
+// Analysis generation loading component
+const AnalysisGenerating: React.FC<{ name: string }> = ({ name }) => (
+  <div className="bg-gradient-to-br from-indigo-50 to-purple-50 rounded-xl border border-indigo-100 p-8 text-center">
+    <div className="w-16 h-16 mx-auto mb-4 rounded-full bg-indigo-100 flex items-center justify-center">
+      <Loader2 className="w-8 h-8 text-indigo-600 animate-spin" />
+    </div>
+    <h3 className="text-xl font-bold text-gray-800 mb-2">
+      正在生成 {name} 的命理分析
+    </h3>
+    <p className="text-gray-600 mb-4">
+      我们的自研中华古法命理科学算法正在深度解析八字命盘...
+    </p>
+    <div className="flex items-center justify-center gap-2 text-sm text-indigo-600">
+      <Sparkles className="w-4 h-4" />
+      <span>首次生成约需 15-30 秒，请稍候</span>
+    </div>
+  </div>
+);
+
 const CelebrityCaseDetail: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const [caseData, setCaseData] = useState<CelebrityCase | null>(null);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
+  const [generatingAnalysis, setGeneratingAnalysis] = useState(false);
+  const [analysisFromCache, setAnalysisFromCache] = useState(false);
+  const [analysisError, setAnalysisError] = useState<string | null>(null);
+
+  // Share panel state
+  const [showSharePanel, setShowSharePanel] = useState(false);
+  const [showPoster, setShowPoster] = useState(false);
+  const analysisRef = useRef<HTMLDivElement>(null);
 
   // User's bazi for comparison (from localStorage or context)
   const [userBazi, setUserBazi] = useState<{
@@ -40,7 +88,7 @@ const CelebrityCaseDetail: React.FC = () => {
 
   useEffect(() => {
     if (id) {
-      loadCase(id);
+      loadCaseWithAnalysis(id);
     }
   }, [id]);
 
@@ -71,21 +119,52 @@ const CelebrityCaseDetail: React.FC = () => {
     }
   }, [caseData, userBazi, id]);
 
-  const loadCase = async (caseId: string) => {
+  const loadCaseWithAnalysis = async (caseId: string) => {
     setLoading(true);
     setNotFound(false);
+    setAnalysisError(null);
+
     try {
-      const data = await getCelebrityCaseById(caseId);
-      if (!data) {
-        setNotFound(true);
-        return;
+      // First check if analysis will need to be generated
+      setGeneratingAnalysis(true);
+      const response: CelebrityCaseFullResponse = await getCelebrityCaseWithAnalysis(caseId);
+
+      setCaseData(response.case);
+      setAnalysisFromCache(response.fromCache);
+
+      if (response.analysisError) {
+        setAnalysisError(response.analysisError);
       }
-      setCaseData(data);
-    } catch (error) {
+    } catch (error: any) {
       console.error('Failed to load celebrity case:', error);
-      setNotFound(true);
+      if (error.message === 'Celebrity case not found') {
+        setNotFound(true);
+      } else {
+        setAnalysisError(error.message || '加载失败');
+      }
     } finally {
       setLoading(false);
+      setGeneratingAnalysis(false);
+    }
+  };
+
+  const handleRegenerateAnalysis = async () => {
+    if (!id) return;
+    setGeneratingAnalysis(true);
+    setAnalysisError(null);
+
+    try {
+      const response = await getCelebrityCaseWithAnalysis(id, true);
+      setCaseData(response.case);
+      setAnalysisFromCache(false);
+
+      if (response.analysisError) {
+        setAnalysisError(response.analysisError);
+      }
+    } catch (error: any) {
+      setAnalysisError(error.message || '重新生成失败');
+    } finally {
+      setGeneratingAnalysis(false);
     }
   };
 
@@ -102,7 +181,7 @@ const CelebrityCaseDetail: React.FC = () => {
     }
   };
 
-  if (loading) {
+  if (loading && !generatingAnalysis) {
     return (
       <div className="min-h-screen flex items-center justify-center">
         <Loader2 className="w-8 h-8 text-amber-500 animate-spin" />
@@ -110,7 +189,7 @@ const CelebrityCaseDetail: React.FC = () => {
     );
   }
 
-  if (notFound || !caseData) {
+  if (notFound || (!caseData && !loading)) {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center gap-4">
         <Star className="w-16 h-16 text-gray-300" />
@@ -126,15 +205,54 @@ const CelebrityCaseDetail: React.FC = () => {
     );
   }
 
+  if (!caseData) {
+    return (
+      <div className="min-h-screen flex items-center justify-center">
+        <Loader2 className="w-8 h-8 text-amber-500 animate-spin" />
+      </div>
+    );
+  }
+
   const categoryColors = getCategoryColors(caseData.category);
+  const isCompany = isCompanyCategory(caseData.category);
+  const hasAnalysis = caseData.analysisData && caseData.analysisData.summary;
+
+  // Build structured data for SEO
+  const structuredData = {
+    '@context': 'https://schema.org',
+    '@type': 'Article',
+    headline: `${caseData.nameCn}八字命理深度分析`,
+    description: caseData.description,
+    author: {
+      '@type': 'Organization',
+      name: '人生K线',
+      url: 'https://www.life-kline.com',
+    },
+    publisher: {
+      '@type': 'Organization',
+      name: '人生K线',
+      logo: {
+        '@type': 'ImageObject',
+        url: 'https://www.life-kline.com/logo.png',
+      },
+    },
+    about: {
+      '@type': isCompany ? 'Organization' : 'Person',
+      name: caseData.name,
+      alternateName: caseData.nameCn,
+    },
+    datePublished: caseData.analysisGeneratedAt || new Date().toISOString(),
+    mainEntityOfPage: `https://www.life-kline.com/celebrity-cases/${caseData.id}`,
+  };
 
   return (
     <>
       <SEO
-        title={`${caseData.nameCn} - 名人命理案例 | 人生K线 Pro`}
-        description={caseData.description}
-        url={`/celebrity-cases/${caseData.id}`}
+        title={`${caseData.nameCn}八字命理分析 - 人生K线`}
+        description={`${caseData.nameCn}(${caseData.name})命理深度分析，基于自研中华古法命理科学算法，解析性格、事业、财富、婚姻、健康五大维度。八字：${caseData.yearPillar}${caseData.monthPillar}${caseData.dayPillar}${caseData.hourPillar}`}
+        url={`https://www.life-kline.com/celebrity-cases/${caseData.id}`}
         type="article"
+        structuredData={structuredData}
       />
 
       <div className="min-h-screen bg-gray-50">
@@ -190,19 +308,40 @@ const CelebrityCaseDetail: React.FC = () => {
                 </div>
               </div>
 
-              {/* Right: Similarity Score (if available) */}
-              {similarity && (
-                <div className="flex-shrink-0 bg-white/10 backdrop-blur-sm rounded-xl p-4 text-center">
-                  <SimilarityBadge score={similarity.overallScore} size="lg" showLabel />
-                  <p className="text-xs text-amber-100 mt-2">与你的命盘相似度</p>
+              {/* Right: Actions and Similarity */}
+              <div className="flex flex-col items-end gap-4">
+                {/* Similarity Score (if available) */}
+                {similarity && (
+                  <div className="bg-white/10 backdrop-blur-sm rounded-xl p-4 text-center">
+                    <SimilarityBadge score={similarity.overallScore} size="lg" showLabel />
+                    <p className="text-xs text-amber-100 mt-2">与你的命盘相似度</p>
+                  </div>
+                )}
+
+                {/* Action Buttons */}
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => setShowSharePanel(true)}
+                    className="flex items-center gap-2 px-4 py-2 bg-white/20 hover:bg-white/30 rounded-lg transition-colors"
+                  >
+                    <Share2 className="w-4 h-4" />
+                    <span className="text-sm font-medium">分享</span>
+                  </button>
+                  <button
+                    onClick={() => setShowPoster(true)}
+                    className="flex items-center gap-2 px-4 py-2 bg-white/20 hover:bg-white/30 rounded-lg transition-colors"
+                  >
+                    <ImageIcon className="w-4 h-4" />
+                    <span className="text-sm font-medium">海报</span>
+                  </button>
                 </div>
-              )}
+              </div>
             </div>
           </div>
         </div>
 
         {/* Main Content */}
-        <div className="max-w-6xl mx-auto px-4 py-12">
+        <div className="max-w-6xl mx-auto px-4 py-12" ref={analysisRef}>
           {/* Description */}
           <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6 mb-8">
             <p className="text-lg text-gray-700 leading-relaxed">
@@ -256,6 +395,16 @@ const CelebrityCaseDetail: React.FC = () => {
             </p>
           </div>
 
+          {/* Scores Panel */}
+          {caseData.scores && (
+            <div className="mb-8">
+              <CelebrityScoresPanel
+                scores={caseData.scores}
+                celebrityName={caseData.nameCn}
+              />
+            </div>
+          )}
+
           {/* Chart */}
           <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6 mb-8">
             <div className="flex items-center gap-2 mb-6">
@@ -291,6 +440,60 @@ const CelebrityCaseDetail: React.FC = () => {
               </span>
             </div>
           </div>
+
+          {/* Analysis Section */}
+          {generatingAnalysis && !hasAnalysis ? (
+            <div className="mb-8">
+              <AnalysisGenerating name={caseData.nameCn} />
+            </div>
+          ) : hasAnalysis ? (
+            <div className="mb-8">
+              <div className="flex items-center justify-between mb-4">
+                <div className="flex items-center gap-2">
+                  {analysisFromCache && (
+                    <span className="text-xs text-gray-500 bg-gray-100 px-2 py-1 rounded">
+                      已缓存
+                    </span>
+                  )}
+                </div>
+                <button
+                  onClick={handleRegenerateAnalysis}
+                  disabled={generatingAnalysis}
+                  className="flex items-center gap-1 text-sm text-indigo-600 hover:text-indigo-700 disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-4 h-4 ${generatingAnalysis ? 'animate-spin' : ''}`} />
+                  重新生成
+                </button>
+              </div>
+              <CelebrityAnalysisResult
+                analysisData={caseData.analysisData!}
+                celebrityName={caseData.nameCn}
+              />
+            </div>
+          ) : analysisError ? (
+            <div className="bg-red-50 border border-red-200 rounded-xl p-6 mb-8">
+              <p className="text-red-700 mb-4">分析生成失败：{analysisError}</p>
+              <button
+                onClick={handleRegenerateAnalysis}
+                disabled={generatingAnalysis}
+                className="px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 disabled:opacity-50"
+              >
+                重试
+              </button>
+            </div>
+          ) : null}
+
+          {/* Financial Data Card (for company/crypto categories) */}
+          {(caseData.financialData || caseData.honors) && (
+            <div className="mb-8">
+              <CelebrityFinancialCard
+                financialData={caseData.financialData}
+                honors={caseData.honors}
+                celebrityName={caseData.nameCn}
+                isCompany={isCompany}
+              />
+            </div>
+          )}
 
           {/* Highlights */}
           {caseData.highlights && caseData.highlights.length > 0 && (
@@ -372,6 +575,11 @@ const CelebrityCaseDetail: React.FC = () => {
             </div>
           )}
 
+          {/* Copyright Notice */}
+          <div className="mb-8">
+            <CopyrightNotice variant="full" />
+          </div>
+
           {/* CTA */}
           <div className="bg-gradient-to-r from-indigo-600 to-purple-600 rounded-xl p-8 text-white text-center">
             <h3 className="text-2xl font-bold mb-3">探索更多名人案例</h3>
@@ -385,6 +593,30 @@ const CelebrityCaseDetail: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* Share Panel Modal */}
+      {showSharePanel && (
+        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+          <div className="max-w-md w-full">
+            <CelebritySharePanel
+              celebrityId={caseData.id}
+              celebrityName={caseData.nameCn}
+              analysisRef={analysisRef}
+              onClose={() => setShowSharePanel(false)}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Poster Modal */}
+      {showPoster && (
+        <CelebrityPoster
+          celebrity={caseData}
+          scores={caseData.scores}
+          chartData={caseData.chartData}
+          onClose={() => setShowPoster(false)}
+        />
+      )}
     </>
   );
 };

@@ -90,8 +90,9 @@ const CandleShape = (props: any) => {
   const { x, y, width, height, payload, yAxis } = props;
 
   const isUp = payload.close >= payload.open;
-  const color = isUp ? '#22c55e' : '#ef4444';
-  const strokeColor = isUp ? '#15803d' : '#b91c1c';
+  // Use gradient fill IDs (defined in parent chart)
+  const fillId = isUp ? 'url(#gradientUpMonthly)' : 'url(#gradientDownMonthly)';
+  const strokeColor = isUp ? '#047857' : '#BE123C'; // emerald-700 / rose-700
 
   let highY = y;
   let lowY = y + height;
@@ -109,11 +110,15 @@ const CandleShape = (props: any) => {
   const center = x + width / 2;
   const renderHeight = height < 2 ? 2 : height;
 
+  // Glow effect for extreme scores
+  const isExtreme = payload.score > 90 || payload.score < 10;
+  const glowFilter = isExtreme ? 'url(#glowFilterMonthly)' : 'none';
+
   return (
-    <g>
+    <g filter={glowFilter}>
       <line x1={center} y1={highY} x2={center} y2={Math.min(y, y + renderHeight)} stroke={strokeColor} strokeWidth={1.5} />
       <line x1={center} y1={Math.max(y, y + renderHeight)} x2={center} y2={lowY} stroke={strokeColor} strokeWidth={1.5} />
-      <rect x={x} y={y} width={width} height={renderHeight} fill={color} stroke={strokeColor} strokeWidth={1} rx={1} />
+      <rect x={x} y={y} width={width} height={renderHeight} fill={fillId} stroke={strokeColor} strokeWidth={1} rx={2} />
     </g>
   );
 };
@@ -287,6 +292,24 @@ export const YearlyKLineChart: React.FC<YearlyKLineChartProps> = ({ profileId, o
         <div className="h-[300px]">
           <ResponsiveContainer width="100%" height="100%">
             <ComposedChart data={filteredData} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
+              {/* SVG Definitions for Gradients */}
+              <defs>
+                <linearGradient id="gradientUpMonthly" x1="0" y1="1" x2="0" y2="0">
+                  <stop offset="0%" stopColor="#047857" stopOpacity={1} />
+                  <stop offset="100%" stopColor="#10B981" stopOpacity={1} />
+                </linearGradient>
+                <linearGradient id="gradientDownMonthly" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#BE123C" stopOpacity={1} />
+                  <stop offset="100%" stopColor="#F43F5E" stopOpacity={1} />
+                </linearGradient>
+                <filter id="glowFilterMonthly" x="-50%" y="-50%" width="200%" height="200%">
+                  <feGaussianBlur stdDeviation="2" result="coloredBlur"/>
+                  <feMerge>
+                    <feMergeNode in="coloredBlur"/>
+                    <feMergeNode in="SourceGraphic"/>
+                  </feMerge>
+                </filter>
+              </defs>
               <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
               <XAxis
                 dataKey="month"

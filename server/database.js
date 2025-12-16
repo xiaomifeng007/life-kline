@@ -355,6 +355,25 @@ const initDatabase = () => {
     CREATE UNIQUE INDEX IF NOT EXISTS idx_daily_kline_profile_yearmonth ON daily_kline_cache(profile_id, year, month);
   `);
 
+  // 名人案例表新增字段 (Schema Migration)
+  // 使用 try-catch 处理已存在的列
+  const celebrityMigrations = [
+    'ALTER TABLE celebrity_cases ADD COLUMN analysis_data TEXT',
+    'ALTER TABLE celebrity_cases ADD COLUMN scores TEXT',
+    'ALTER TABLE celebrity_cases ADD COLUMN financial_data TEXT',
+    'ALTER TABLE celebrity_cases ADD COLUMN honors TEXT',
+    'ALTER TABLE celebrity_cases ADD COLUMN analysis_generated_at TEXT',
+    'ALTER TABLE celebrity_cases ADD COLUMN analysis_version INTEGER DEFAULT 0',
+  ];
+
+  for (const migration of celebrityMigrations) {
+    try {
+      db.exec(migration);
+    } catch (e) {
+      // Column already exists, ignore the error
+    }
+  }
+
   console.log('✓ 数据库初始化完成');
 };
 

@@ -69,6 +69,7 @@ import { calculateLifeTimeline, calculate36MonthTimeline, generate36MonthFallbac
 import { getCacheStats } from './cacheManager.js';
 import { POINTS_CONFIG, getFeatureCost, checkUserPoints, deductUserPoints } from './pointsManager.js';
 import { AGENT_DAILY_FORTUNE_PROMPT } from './agentPrompts.js';
+import { generateCelebrityAnalysis } from './celebrityAnalyzer.js';
 
 dotenv.config();
 
@@ -721,30 +722,7 @@ app.get('/api/celebrity-cases/trending', (req, res) => {
   }
 });
 
-// GET /api/celebrity-cases/:id - Get single celebrity case detail
-app.get('/api/celebrity-cases/:id', (req, res) => {
-  try {
-    const { id } = req.params;
-    const celebrityCase = getCelebrityCaseById(id);
-
-    if (!celebrityCase) {
-      return res.status(404).json({
-        error: 'CASE_NOT_FOUND',
-        message: '未找到该名人案例'
-      });
-    }
-
-    // Increment view count
-    incrementCelebrityCaseView(id);
-
-    return res.json({
-      case: celebrityCase
-    });
-  } catch (error) {
-    console.error('获取名人案例详情失败:', error);
-    return res.status(500).json({ error: 'INTERNAL_ERROR' });
-  }
-});
+// NOTE: More specific routes with :id must come BEFORE the generic :id route
 
 // POST /api/celebrity-cases/:id/similarity - Calculate similarity with user profile
 app.post('/api/celebrity-cases/:id/similarity', (req, res) => {
@@ -792,6 +770,191 @@ app.post('/api/celebrity-cases/:id/similarity', (req, res) => {
   } catch (error) {
     console.error('计算八字相似度失败:', error);
     return res.status(500).json({ error: 'INTERNAL_ERROR' });
+  }
+});
+
+// GET /api/celebrity-cases/:id/full - Get celebrity with full analysis (generates on-demand if missing)
+app.get('/api/celebrity-cases/:id/full', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { regenerate } = req.query; // Optional: force regenerate
+
+    // Get celebrity case
+    const celebrityCase = getCelebrityCaseById(id);
+    if (!celebrityCase) {
+      return res.status(404).json({
+        error: 'CASE_NOT_FOUND',
+        message: '未找到该名人案例'
+      });
+    }
+
+    // Check if analysis exists and is not forced to regenerate
+    if (celebrityCase.analysis_data && !regenerate) {
+      // Increment view count
+      incrementCelebrityCaseView(id);
+
+      return res.json({
+        case: {
+          ...celebrityCase,
+          analysisData: JSON.parse(celebrityCase.analysis_data),
+          scores: celebrityCase.scores ? JSON.parse(celebrityCase.scores) : null,
+          financialData: celebrityCase.financial_data ? JSON.parse(celebrityCase.financial_data) : null,
+          honors: celebrityCase.honors ? JSON.parse(celebrityCase.honors) : [],
+        },
+        fromCache: true,
+        generatedAt: celebrityCase.analysis_generated_at,
+      });
+    }
+
+    // Generate analysis on-demand
+    console.log(`[API] 为名人 ${celebrityCase.name_cn || celebrityCase.name} 生成分析...`);
+
+    const analysisResult = await generateCelebrityAnalysis(celebrityCase);
+
+    if (!analysisResult.success) {
+      console.error('名人分析生成失败:', analysisResult.error);
+      // Return basic case data without analysis
+      incrementCelebrityCaseView(id);
+      return res.json({
+        case: celebrityCase,
+        fromCache: false,
+        analysisError: analysisResult.error,
+      });
+    }
+
+    // Save analysis to database
+    const db = getDb();
+    const updateStmt = db.prepare(`
+      UPDATE celebrity_cases
+      SET analysis_data = ?,
+          scores = ?,
+          financial_data = ?,
+          honors = ?,
+          analysis_generated_at = ?,
+          analysis_version = COALESCE(analysis_version, 0) + 1
+      WHERE id = ?
+    `);
+
+    updateStmt.run(
+      JSON.stringify(analysisResult.analysisData),
+      JSON.stringify(analysisResult.scores),
+      JSON.stringify(analysisResult.financialData),
+      JSON.stringify(analysisResult.honors),
+      analysisResult.generatedAt,
+      id
+    );
+
+    // Increment view count
+    incrementCelebrityCaseView(id);
+
+    return res.json({
+      case: {
+        ...celebrityCase,
+        analysisData: analysisResult.analysisData,
+        scores: analysisResult.scores,
+        financialData: analysisResult.financialData,
+        honors: analysisResult.honors,
+      },
+      fromCache: false,
+      generatedAt: analysisResult.generatedAt,
+      model: analysisResult.model,
+      elapsed: analysisResult.elapsed,
+    });
+
+  } catch (error) {
+    console.error('获取名人完整分析失败:', error);
+    return res.status(500).json({ error: 'INTERNAL_ERROR', message: error.message });
+  }
+});
+
+// GET /api/celebrity-cases/:id - Get single celebrity case detail (must be AFTER more specific routes)
+app.get('/api/celebrity-cases/:id', (req, res) => {
+  try {
+    const { id } = req.params;
+    const celebrityCase = getCelebrityCaseById(id);
+
+    if (!celebrityCase) {
+      return res.status(404).json({
+        error: 'CASE_NOT_FOUND',
+        message: '未找到该名人案例'
+      });
+    }
+
+    // Increment view count
+    incrementCelebrityCaseView(id);
+
+    return res.json({
+      case: celebrityCase
+    });
+  } catch (error) {
+    console.error('获取名人案例详情失败:', error);
+    return res.status(500).json({ error: 'INTERNAL_ERROR' });
+  }
+});
+
+// POST /api/celebrity-cases/:id/generate-analysis - Admin endpoint to regenerate analysis
+app.post('/api/celebrity-cases/:id/generate-analysis', requireAuth(JWT_SECRET), async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    // Get celebrity case
+    const celebrityCase = getCelebrityCaseById(id);
+    if (!celebrityCase) {
+      return res.status(404).json({
+        error: 'CASE_NOT_FOUND',
+        message: '未找到该名人案例'
+      });
+    }
+
+    console.log(`[API] 管理员为名人 ${celebrityCase.name_cn || celebrityCase.name} 重新生成分析...`);
+
+    const analysisResult = await generateCelebrityAnalysis(celebrityCase);
+
+    if (!analysisResult.success) {
+      return res.status(500).json({
+        error: 'GENERATION_FAILED',
+        message: analysisResult.message || '分析生成失败',
+        details: analysisResult.error,
+      });
+    }
+
+    // Save analysis to database
+    const db = getDb();
+    const updateStmt = db.prepare(`
+      UPDATE celebrity_cases
+      SET analysis_data = ?,
+          scores = ?,
+          financial_data = ?,
+          honors = ?,
+          analysis_generated_at = ?,
+          analysis_version = COALESCE(analysis_version, 0) + 1
+      WHERE id = ?
+    `);
+
+    updateStmt.run(
+      JSON.stringify(analysisResult.analysisData),
+      JSON.stringify(analysisResult.scores),
+      JSON.stringify(analysisResult.financialData),
+      JSON.stringify(analysisResult.honors),
+      analysisResult.generatedAt,
+      id
+    );
+
+    return res.json({
+      success: true,
+      message: '分析生成成功',
+      analysisData: analysisResult.analysisData,
+      scores: analysisResult.scores,
+      financialData: analysisResult.financialData,
+      honors: analysisResult.honors,
+      generatedAt: analysisResult.generatedAt,
+      model: analysisResult.model,
+      elapsed: analysisResult.elapsed,
+    });
+
+  } catch (error) {
+    console.error('重新生成名人分析失败:', error);
+    return res.status(500).json({ error: 'INTERNAL_ERROR', message: error.message });
   }
 });
 
@@ -1876,7 +2039,7 @@ async function generateDailyFortuneAI(bazi, dateKey, dayGanZhi, lunarDateStr, pr
         'Authorization': `Bearer ${DEFAULT_API_KEY}`,
       },
       body: JSON.stringify({
-        model: 'claude-sonnet-4-20250514',
+        model: 'gemini-3-pro-preview',
         messages: [
           { role: 'system', content: AGENT_DAILY_FORTUNE_PROMPT },
           { role: 'user', content: userPrompt },

@@ -21,7 +21,7 @@ const DEFAULT_API_KEY = process.env.API_KEY || 'sk-xl7wmNBKET4xcCdXC47xNlA4I7bPm
 
 // 为不同Agent分配最适合的模型
 const AGENT_MODEL_ASSIGNMENT = {
-  core: 'claude-sonnet-4-20250514',       // 核心命理 - 逻辑推理强
+  core: 'grok-4',       // 核心命理 - 逻辑推理强
   kline_past: 'gemini-3-pro-preview',     // 过去K线 - 数据结构化强
   kline_future: 'gemini-3-pro-preview',   // 未来K线 - 数据结构化强
   career: 'grok-4-auto',                  // 事业财富 - 综合能力
@@ -135,17 +135,47 @@ const makeAgentRequest = async (agentType, model, apiBaseUrl, apiKey, systemProm
 };
 
 /**
+ * 验证Agent返回数据是否完整
+ */
+const validateAgentResponse = (agentType, data) => {
+  if (!data || typeof data !== 'object') return false;
+
+  const requiredFields = {
+    core: ['summary', 'personality'],
+    career: ['industry', 'wealth'],
+    marriage: ['marriage', 'health'],
+    crypto: ['crypto'],
+    kline_past: ['chartPoints'],
+    kline_future: ['chartPoints'],
+  };
+
+  const fields = requiredFields[agentType] || [];
+  for (const field of fields) {
+    if (!data[field] || (typeof data[field] === 'string' && data[field].trim().length < 10)) {
+      console.warn(`[Agent:${agentType}] 字段 ${field} 缺失或内容太短`);
+      return false;
+    }
+  }
+  return true;
+};
+
+/**
  * 带重试的Agent请求
  */
-const makeAgentRequestWithRetry = async (agentType, apiBaseUrl, apiKey, systemPrompt, userPrompt, maxRetries = 1) => {
+const makeAgentRequestWithRetry = async (agentType, apiBaseUrl, apiKey, systemPrompt, userPrompt, maxRetries = 2) => {
   const primaryModel = AGENT_MODEL_ASSIGNMENT[agentType] || 'gemini-3-pro-preview';
   const modelsToTry = [primaryModel, ...FALLBACK_MODELS.filter(m => m !== primaryModel)];
 
   for (const model of modelsToTry) {
     for (let attempt = 1; attempt <= maxRetries; attempt++) {
       const result = await makeAgentRequest(agentType, model, apiBaseUrl, apiKey, systemPrompt, userPrompt);
+
       if (result.success) {
-        return result;
+        // 验证返回数据是否完整
+        if (validateAgentResponse(agentType, result.data)) {
+          return result;
+        }
+        console.warn(`[Agent:${agentType}] 模型 ${model} 返回数据不完整，尝试重新请求...`);
       }
 
       // 如果是最后一次尝试这个模型，切换到下一个模型
@@ -153,7 +183,7 @@ const makeAgentRequestWithRetry = async (agentType, apiBaseUrl, apiKey, systemPr
         console.warn(`[Agent:${agentType}] 模型 ${model} 失败，尝试备用模型...`);
       } else {
         // 等待后重试
-        await new Promise(r => setTimeout(r, 1000));
+        await new Promise(r => setTimeout(r, 1500));
       }
     }
   }
@@ -320,12 +350,65 @@ export const runParallelAgents = async (input, skeletonData, res, onProgress) =>
 };
 
 /**
+ * 基于八字生成事业财富降级内容
+ * @param {object} core - 核心分析结果
+ * @param {object} skeletonData - 时间线骨架数据
+ */
+const generateCareerFallback = (core, skeletonData) => {
+  const bazi = core?.bazi || skeletonData?.bazi || [];
+  const dayPillar = bazi[2] || '';
+  const dayGan = dayPillar ? dayPillar[0] : '';
+
+  // 基于日主五行推断适合行业
+  const dayGanIndustries = {
+    '甲': { industries: '教育、文化、出版、环保、园艺', element: '木' },
+    '乙': { industries: '设计、美容、花艺、服装、医药', element: '木' },
+    '丙': { industries: '能源、娱乐、餐饮、传媒、演艺', element: '火' },
+    '丁': { industries: '科技、电子、文化创意、教育培训', element: '火' },
+    '戊': { industries: '房地产、建筑、矿业、农业、物流', element: '土' },
+    '己': { industries: '农业、食品、陶瓷、中介、服务业', element: '土' },
+    '庚': { industries: '金融、机械、汽车、五金、军工', element: '金' },
+    '辛': { industries: '珠宝、精密仪器、法律、金融、美容', element: '金' },
+    '壬': { industries: '物流、航运、旅游、水产、饮料', element: '水' },
+    '癸': { industries: '咨询、教育、医疗、心理、艺术', element: '水' },
+  };
+
+  const info = dayGanIndustries[dayGan] || { industries: '综合服务类行业', element: '平衡' };
+
+  const industry = `根据八字日主「${dayGan || '未知'}」分析，您五行属${info.element}，事业适合方向包括：${info.industries}。日主强弱影响事业发展模式，建议结合实际情况选择最适合自己的发展道路。命局中官杀星代表事业机遇，财星代表财富获取能力，需综合判断以获得最佳事业规划。`;
+
+  const wealth = `从财运角度分析，八字中财星的强弱决定了财富获取的方式和规模。${dayGan ? `日主${dayGan}` : '您的命局'}具有一定的理财天赋，建议稳健投资为主。正财代表稳定收入如工资薪金，偏财代表投资理财等非固定收入。根据大运流年的不同，财运会有起伏变化，宜把握财运旺盛的年份积极进取。`;
+
+  return {
+    industry,
+    industryScore: 6,
+    wealth,
+    wealthScore: 6,
+    recommendedIndustries: [
+      { name: info.industries.split('、')[0], reason: `五行属${info.element}，与命局相合` },
+      { name: info.industries.split('、')[1] || '综合服务', reason: '命理分析推荐' }
+    ],
+    wealthPattern: '正偏财兼有',
+    wealthPotential: '中等偏上',
+  };
+};
+
+/**
  * 合并多个Agent的结果为最终分析
  * @param {object} agentResults - 各Agent返回的结果
  * @param {object} skeletonData - 时间线骨架数据（用于K线降级）
  */
 export const mergeAgentResults = (agentResults, skeletonData = null) => {
   const { core, kline_past, kline_future, career, marriage, crypto } = agentResults;
+
+  // 如果career数据缺失，生成降级内容
+  const careerFallback = (!career?.industry || !career?.wealth)
+    ? generateCareerFallback(core, skeletonData)
+    : null;
+
+  if (careerFallback) {
+    console.log('[mergeAgentResults] Career数据缺失，使用降级内容生成事业财富分析');
+  }
 
   // K线数据：合并过去和未来的K线数据
   let chartPoints = [];
@@ -425,11 +508,11 @@ export const mergeAgentResults = (agentResults, skeletonData = null) => {
     skin: core?.skin || '',
     characterSummary: core?.characterSummary || '',
 
-    // 事业Agent
-    industry: career?.industry || '',
-    industryScore: career?.industryScore || 5,
-    wealth: career?.wealth || '',
-    wealthScore: career?.wealthScore || 5,
+    // 事业Agent - 使用fallback如果原数据缺失
+    industry: career?.industry || careerFallback?.industry || '暂无事业分析，请稍后重试',
+    industryScore: career?.industryScore || careerFallback?.industryScore || 5,
+    wealth: career?.wealth || careerFallback?.wealth || '暂无财富分析，请稍后重试',
+    wealthScore: career?.wealthScore || careerFallback?.wealthScore || 5,
 
     // 婚姻健康Agent
     marriage: marriage?.marriage || '',
