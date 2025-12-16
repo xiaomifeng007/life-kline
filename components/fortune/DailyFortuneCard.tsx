@@ -97,10 +97,11 @@ export const DailyFortuneCard: React.FC<DailyFortuneCardProps> = ({
   const dateStr = today.toLocaleDateString('zh-CN', { month: 'long', day: 'numeric' });
   const weekdayStr = today.toLocaleDateString('zh-CN', { weekday: 'long' });
 
+  // Reset state when profileId changes (no auto-fetch)
   useEffect(() => {
-    if (profileId) {
-      fetchDailyFortune();
-    }
+    setFortune(null);
+    setError(null);
+    setAiEnhanced(false);
   }, [profileId]);
 
   const fetchDailyFortune = async (enhanced = false) => {

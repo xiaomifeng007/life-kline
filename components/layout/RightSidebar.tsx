@@ -31,6 +31,153 @@ interface CurrentCalculation {
   hourPillar: string;
 }
 
+// 当前档案显示卡片
+const CurrentProfileCard: React.FC<{
+  profile: UserProfile | null;
+  profiles: ProfileInfo[];
+  onProfileChange: (profileId: string) => void;
+  onManageProfiles: () => void;
+}> = ({ profile, profiles, onProfileChange, onManageProfiles }) => {
+  const [showDropdown, setShowDropdown] = useState(false);
+
+  if (!profile && profiles.length === 0) {
+    return (
+      <div className="bg-gradient-to-br from-indigo-50 to-purple-50 border border-indigo-200 rounded-xl p-4">
+        <div className="flex items-center gap-3 mb-3">
+          <div className="w-10 h-10 bg-indigo-100 rounded-full flex items-center justify-center">
+            <User className="w-5 h-5 text-indigo-400" />
+          </div>
+          <div>
+            <h3 className="font-bold text-gray-800">创建八字档案</h3>
+            <p className="text-xs text-gray-500">保存八字以查看运势分析</p>
+          </div>
+        </div>
+        <button
+          onClick={onManageProfiles}
+          className="w-full py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium rounded-lg transition-colors"
+        >
+          创建档案
+        </button>
+      </div>
+    );
+  }
+
+  if (!profile) {
+    return (
+      <div className="bg-gradient-to-br from-gray-50 to-slate-50 border border-gray-200 rounded-xl p-4">
+        <div className="flex items-center gap-3 mb-3">
+          <div className="w-10 h-10 bg-gray-100 rounded-full flex items-center justify-center">
+            <User className="w-5 h-5 text-gray-400" />
+          </div>
+          <div className="flex-1">
+            <h3 className="font-bold text-gray-800">选择档案</h3>
+            <p className="text-xs text-gray-500">请选择要查看运势的档案</p>
+          </div>
+        </div>
+        <div className="relative">
+          <button
+            onClick={() => setShowDropdown(!showDropdown)}
+            className="w-full py-2 px-3 bg-white border border-gray-200 rounded-lg text-sm text-left flex items-center justify-between hover:border-indigo-300 transition-colors"
+          >
+            <span className="text-gray-500">选择档案...</span>
+            <ChevronRight className={`w-4 h-4 text-gray-400 transition-transform ${showDropdown ? 'rotate-90' : ''}`} />
+          </button>
+          {showDropdown && (
+            <div className="absolute z-20 w-full mt-1 bg-white border border-gray-200 rounded-lg shadow-lg py-1">
+              {profiles.map((p) => (
+                <button
+                  key={p.id}
+                  onClick={() => {
+                    onProfileChange(p.id);
+                    setShowDropdown(false);
+                  }}
+                  className="w-full px-3 py-2 text-left text-sm hover:bg-indigo-50 transition-colors"
+                >
+                  <div className="font-medium text-gray-800">{p.name}</div>
+                  <div className="text-xs text-gray-500">
+                    {p.yearPillar} {p.monthPillar} {p.dayPillar} {p.hourPillar}
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="bg-gradient-to-br from-indigo-50 to-purple-50 border border-indigo-200 rounded-xl p-4">
+      <div className="flex items-center justify-between mb-3">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 bg-indigo-600 rounded-full flex items-center justify-center">
+            <User className="w-5 h-5 text-white" />
+          </div>
+          <div>
+            <h3 className="font-bold text-gray-800">{profile.name}</h3>
+            <p className="text-xs text-gray-500">当前查看档案</p>
+          </div>
+        </div>
+        <div className="relative">
+          <button
+            onClick={() => setShowDropdown(!showDropdown)}
+            className="p-2 hover:bg-white/50 rounded-lg transition-colors"
+            title="切换档案"
+          >
+            <ChevronRight className={`w-4 h-4 text-gray-500 transition-transform ${showDropdown ? 'rotate-90' : ''}`} />
+          </button>
+          {showDropdown && profiles.length > 1 && (
+            <div className="absolute z-20 right-0 w-48 mt-1 bg-white border border-gray-200 rounded-lg shadow-lg py-1">
+              {profiles.filter(p => p.id !== profile.id).map((p) => (
+                <button
+                  key={p.id}
+                  onClick={() => {
+                    onProfileChange(p.id);
+                    setShowDropdown(false);
+                  }}
+                  className="w-full px-3 py-2 text-left text-sm hover:bg-indigo-50 transition-colors"
+                >
+                  <div className="font-medium text-gray-800">{p.name}</div>
+                  <div className="text-xs text-gray-500 truncate">
+                    {p.yearPillar} {p.monthPillar} {p.dayPillar} {p.hourPillar}
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* 四柱显示 */}
+      <div className="grid grid-cols-4 gap-2 mb-3">
+        <div className="text-center bg-white/60 rounded-lg py-2">
+          <div className="text-xs text-gray-500 mb-0.5">年柱</div>
+          <div className="font-bold text-indigo-700 font-serif-sc">{profile.yearPillar}</div>
+        </div>
+        <div className="text-center bg-white/60 rounded-lg py-2">
+          <div className="text-xs text-gray-500 mb-0.5">月柱</div>
+          <div className="font-bold text-indigo-700 font-serif-sc">{profile.monthPillar}</div>
+        </div>
+        <div className="text-center bg-white/60 rounded-lg py-2">
+          <div className="text-xs text-gray-500 mb-0.5">日柱</div>
+          <div className="font-bold text-indigo-700 font-serif-sc">{profile.dayPillar}</div>
+        </div>
+        <div className="text-center bg-white/60 rounded-lg py-2">
+          <div className="text-xs text-gray-500 mb-0.5">时柱</div>
+          <div className="font-bold text-indigo-700 font-serif-sc">{profile.hourPillar}</div>
+        </div>
+      </div>
+
+      <button
+        onClick={onManageProfiles}
+        className="w-full py-1.5 text-xs text-indigo-600 hover:bg-white/50 rounded-lg transition-colors"
+      >
+        管理我的档案
+      </button>
+    </div>
+  );
+};
+
 // 保存当前命盘提示组件
 const SaveCurrentBaziPrompt: React.FC<{
   currentBazi: CurrentCalculation;
@@ -141,20 +288,24 @@ const MonthlyFortuneCard: React.FC<{ profileId: string | null; onViewDetail: () 
 }) => {
   const [fortune, setFortune] = useState<any>(null);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [fetched, setFetched] = useState(false);
 
   const currentYear = new Date().getFullYear();
   const currentMonth = new Date().getMonth() + 1;
   const monthStr = new Date().toLocaleDateString('zh-CN', { month: 'long' });
 
+  // Reset state when profileId changes (no auto-fetch)
   useEffect(() => {
-    if (profileId) {
-      fetchMonthlyFortune();
-    }
+    setFetched(false);
+    setFortune(null);
+    setError(null);
   }, [profileId]);
 
   const fetchMonthlyFortune = async () => {
-    if (!profileId) return;
+    if (!profileId || loading) return;
     setLoading(true);
+    setError(null);
     try {
       const response = await fetch(
         `/api/fortune/monthly/${currentYear}/${currentMonth}?profileId=${profileId}`
@@ -162,11 +313,15 @@ const MonthlyFortuneCard: React.FC<{ profileId: string | null; onViewDetail: () 
       if (response.ok) {
         const data = await response.json();
         setFortune(data.fortune);
+      } else {
+        setError('获取月度运势失败');
       }
     } catch (err) {
       console.error('获取月度运势失败:', err);
+      setError('获取月度运势失败');
     } finally {
       setLoading(false);
+      setFetched(true);
     }
   };
 
@@ -217,8 +372,26 @@ const MonthlyFortuneCard: React.FC<{ profileId: string | null; onViewDetail: () 
             查看详情 <ChevronRight className="w-4 h-4" />
           </button>
         </div>
+      ) : error ? (
+        <div className="space-y-2">
+          <p className="text-sm text-gray-500">{error}</p>
+          <button
+            onClick={() => { setFetched(false); fetchMonthlyFortune(); }}
+            className="w-full py-1.5 text-sm text-blue-600 hover:bg-blue-50 rounded-lg"
+          >
+            重试
+          </button>
+        </div>
       ) : (
-        <p className="text-sm text-gray-500">加载中...</p>
+        <div className="space-y-2">
+          <p className="text-sm text-gray-500">查看本月运势走向和关键时间点</p>
+          <button
+            onClick={fetchMonthlyFortune}
+            className="w-full py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium rounded-lg transition-colors"
+          >
+            获取本月运势
+          </button>
+        </div>
       )}
     </div>
   );
@@ -231,27 +404,35 @@ const YearlyFortuneCard: React.FC<{ profileId: string | null; onViewDetail: () =
 }) => {
   const [fortune, setFortune] = useState<any>(null);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [fetched, setFetched] = useState(false);
   const currentYear = new Date().getFullYear();
 
+  // Reset state when profileId changes (no auto-fetch)
   useEffect(() => {
-    if (profileId) {
-      fetchYearlyFortune();
-    }
+    setFetched(false);
+    setFortune(null);
+    setError(null);
   }, [profileId]);
 
   const fetchYearlyFortune = async () => {
-    if (!profileId) return;
+    if (!profileId || loading) return;
     setLoading(true);
+    setError(null);
     try {
       const response = await fetch(`/api/fortune/yearly/${currentYear}?profileId=${profileId}`);
       if (response.ok) {
         const data = await response.json();
         setFortune(data.fortune);
+      } else {
+        setError('获取年度运势失败');
       }
     } catch (err) {
       console.error('获取年度运势失败:', err);
+      setError('获取年度运势失败');
     } finally {
       setLoading(false);
+      setFetched(true);
     }
   };
 
@@ -319,8 +500,26 @@ const YearlyFortuneCard: React.FC<{ profileId: string | null; onViewDetail: () =
             查看详情 <ChevronRight className="w-4 h-4" />
           </button>
         </div>
+      ) : error ? (
+        <div className="space-y-2">
+          <p className="text-sm text-gray-500">{error}</p>
+          <button
+            onClick={() => { setFetched(false); fetchYearlyFortune(); }}
+            className="w-full py-1.5 text-sm text-amber-600 hover:bg-amber-50 rounded-lg"
+          >
+            重试
+          </button>
+        </div>
       ) : (
-        <p className="text-sm text-gray-500">加载中...</p>
+        <div className="space-y-2">
+          <p className="text-sm text-gray-500">查看全年运势走向和吉凶月份</p>
+          <button
+            onClick={fetchYearlyFortune}
+            className="w-full py-2 bg-amber-600 hover:bg-amber-700 text-white text-sm font-medium rounded-lg transition-colors"
+          >
+            获取年度运势
+          </button>
+        </div>
       )}
     </div>
   );
@@ -391,20 +590,23 @@ const RightSidebar: React.FC<RightSidebarProps> = ({
           setAllProfiles(profileInfos);
 
           // Set default profile as current if no current profile selected
-          const defaultProfile = profileInfos.find(p => p.isDefault);
-          if (defaultProfile && !currentProfile) {
-            const fullProfile: UserProfile = {
-              id: defaultProfile.id,
-              name: defaultProfile.name,
-              gender: '',
-              birthYear: 0,
-              yearPillar: defaultProfile.yearPillar,
-              monthPillar: defaultProfile.monthPillar,
-              dayPillar: defaultProfile.dayPillar,
-              hourPillar: defaultProfile.hourPillar,
-            };
-            setCurrentProfile(fullProfile);
-            localStorage.setItem('lifekline_current_profile', JSON.stringify(fullProfile));
+          const saved = localStorage.getItem('lifekline_current_profile');
+          if (!saved) {
+            const defaultProfile = profileInfos.find(p => p.isDefault);
+            if (defaultProfile) {
+              const fullProfile: UserProfile = {
+                id: defaultProfile.id,
+                name: defaultProfile.name,
+                gender: '',
+                birthYear: 0,
+                yearPillar: defaultProfile.yearPillar,
+                monthPillar: defaultProfile.monthPillar,
+                dayPillar: defaultProfile.dayPillar,
+                hourPillar: defaultProfile.hourPillar,
+              };
+              setCurrentProfile(fullProfile);
+              localStorage.setItem('lifekline_current_profile', JSON.stringify(fullProfile));
+            }
           }
           return;
         }
@@ -444,7 +646,7 @@ const RightSidebar: React.FC<RightSidebarProps> = ({
         setAllProfiles([]);
       }
     }
-  }, [isLoggedIn, currentProfile]);
+  }, [isLoggedIn]);
 
   // Load current profile from localStorage
   const loadCurrentProfile = useCallback(() => {
@@ -464,7 +666,10 @@ const RightSidebar: React.FC<RightSidebarProps> = ({
     loadProfiles();
     loadCurrentProfile();
     loadCurrentCalculation();
+  }, [isLoggedIn]); // Only run on mount and when login status changes
 
+  // Separate effect for event listeners
+  useEffect(() => {
     // Listen for storage changes (profile selection in other components)
     const handleStorageChange = (e: StorageEvent) => {
       if (e.key === 'lifekline_current_profile') {
@@ -476,25 +681,20 @@ const RightSidebar: React.FC<RightSidebarProps> = ({
       }
     };
 
-    window.addEventListener('storage', handleStorageChange);
-
-    // Also listen for custom event within same tab
+    // Listen for custom event within same tab
     const handleProfileChange = () => {
       loadCurrentProfile();
       loadProfiles();
     };
-    const handleHistoryChange = () => {
-      loadCurrentCalculation();
-    };
+
+    window.addEventListener('storage', handleStorageChange);
     window.addEventListener('profileChanged', handleProfileChange);
-    window.addEventListener('storage', handleHistoryChange);
 
     return () => {
       window.removeEventListener('storage', handleStorageChange);
       window.removeEventListener('profileChanged', handleProfileChange);
-      window.removeEventListener('storage', handleHistoryChange);
     };
-  }, [loadProfiles, loadCurrentProfile, loadCurrentCalculation, isLoggedIn]);
+  }, [loadProfiles, loadCurrentProfile, loadCurrentCalculation]);
 
   // Show save prompt when we have a calculation but no profiles
   useEffect(() => {
@@ -644,6 +844,14 @@ const RightSidebar: React.FC<RightSidebarProps> = ({
 
   return (
     <div className={`space-y-4 transition-opacity duration-200 ${isAnalysisPanelOpen ? 'opacity-0 pointer-events-none' : 'opacity-100'}`}>
+      {/* Current Profile Card - Priority 0 */}
+      <CurrentProfileCard
+        profile={currentProfile}
+        profiles={allProfiles}
+        onProfileChange={handleProfileChange}
+        onManageProfiles={handleManageProfiles}
+      />
+
       {/* Save Current Bazi Prompt - Show when no profiles but has calculation */}
       {showSavePrompt && currentCalculation && (
         <SaveCurrentBaziPrompt
