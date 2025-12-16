@@ -172,11 +172,25 @@ const initDatabase = () => {
       first_da_yun TEXT,
       birth_place TEXT,
       is_default INTEGER DEFAULT 0 CHECK (is_default IN (0, 1)),
+      is_deleted INTEGER DEFAULT 0 CHECK (is_deleted IN (0, 1)),
+      deleted_at TEXT,
+      core_document_status TEXT DEFAULT 'pending' CHECK (core_document_status IN ('pending', 'generating', 'ready', 'failed')),
       created_at TEXT NOT NULL,
       updated_at TEXT,
       FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
     )
   `);
+
+  // 添加软删除和核心文档状态字段（如果不存在）
+  try {
+    db.exec(`ALTER TABLE user_profiles ADD COLUMN is_deleted INTEGER DEFAULT 0`);
+  } catch (e) { /* 列已存在 */ }
+  try {
+    db.exec(`ALTER TABLE user_profiles ADD COLUMN deleted_at TEXT`);
+  } catch (e) { /* 列已存在 */ }
+  try {
+    db.exec(`ALTER TABLE user_profiles ADD COLUMN core_document_status TEXT DEFAULT 'pending'`);
+  } catch (e) { /* 列已存在 */ }
 
   // 分享奖励表（基于信任，无限制）
   db.exec(`
@@ -317,6 +331,58 @@ const initDatabase = () => {
     )
   `);
 
+  // 邮箱订阅表
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS email_subscriptions (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL UNIQUE,
+      email_verified INTEGER DEFAULT 0,
+      verification_token TEXT,
+      verification_sent_at TEXT,
+      verified_at TEXT,
+      sub_daily_fortune INTEGER DEFAULT 0,
+      sub_monthly_fortune INTEGER DEFAULT 0,
+      sub_yearly_fortune INTEGER DEFAULT 0,
+      sub_birthday_reminder INTEGER DEFAULT 0,
+      sub_low_points INTEGER DEFAULT 1,
+      sub_feature_updates INTEGER DEFAULT 1,
+      sub_promotions INTEGER DEFAULT 0,
+      binding_reward_claimed INTEGER DEFAULT 0,
+      subscription_reward_claimed INTEGER DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    )
+  `);
+
+  // 邮件日志表
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS email_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id TEXT,
+      email_type TEXT NOT NULL,
+      recipient TEXT NOT NULL,
+      subject TEXT NOT NULL,
+      status TEXT DEFAULT 'pending',
+      error_message TEXT,
+      sent_at TEXT,
+      created_at TEXT NOT NULL
+    )
+  `);
+
+  // 密码重置令牌表
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS password_reset_tokens (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      token TEXT NOT NULL UNIQUE,
+      expires_at TEXT NOT NULL,
+      used INTEGER DEFAULT 0,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    )
+  `);
+
   // 创建索引
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
@@ -353,6 +419,17 @@ const initDatabase = () => {
 
     -- 日度K线缓存索引
     CREATE UNIQUE INDEX IF NOT EXISTS idx_daily_kline_profile_yearmonth ON daily_kline_cache(profile_id, year, month);
+
+    -- 邮箱订阅索引
+    CREATE INDEX IF NOT EXISTS idx_email_subscriptions_user_id ON email_subscriptions(user_id);
+
+    -- 邮件日志索引
+    CREATE INDEX IF NOT EXISTS idx_email_logs_user_id ON email_logs(user_id);
+    CREATE INDEX IF NOT EXISTS idx_email_logs_created_at ON email_logs(created_at);
+
+    -- 密码重置令牌索引
+    CREATE INDEX IF NOT EXISTS idx_password_reset_tokens_token ON password_reset_tokens(token);
+    CREATE INDEX IF NOT EXISTS idx_password_reset_tokens_user_id ON password_reset_tokens(user_id);
   `);
 
   // 名人案例表新增字段 (Schema Migration)
@@ -1049,8 +1126,8 @@ export const incrementCelebrityCaseView = (id) => {
 
 // 创建用户档案
 export const createUserProfile = (input) => {
-  // 检查用户档案数量限制
-  const countStmt = db.prepare('SELECT COUNT(*) as count FROM user_profiles WHERE user_id = ?');
+  // 检查用户档案数量限制（排除已删除）
+  const countStmt = db.prepare('SELECT COUNT(*) as count FROM user_profiles WHERE user_id = ? AND (is_deleted = 0 OR is_deleted IS NULL)');
   const { count } = countStmt.get(input.userId);
 
   if (count >= 10) {
@@ -1093,11 +1170,11 @@ export const createUserProfile = (input) => {
   return { ...input, id: input.id, createdAt: now, updatedAt: now };
 };
 
-// 获取用户的所有档案
+// 获取用户的所有档案（排除已删除）
 export const getUserProfiles = (userId, limit = 10) => {
   const stmt = db.prepare(`
     SELECT * FROM user_profiles
-    WHERE user_id = ?
+    WHERE user_id = ? AND (is_deleted = 0 OR is_deleted IS NULL)
     ORDER BY is_default DESC, created_at DESC
     LIMIT ?
   `);
@@ -1115,14 +1192,15 @@ export const getUserProfiles = (userId, limit = 10) => {
     firstDaYun: row.first_da_yun,
     birthPlace: row.birth_place,
     isDefault: row.is_default === 1,
+    coreDocumentStatus: row.core_document_status || 'pending',
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   }));
 };
 
-// 根据ID获取档案
+// 根据ID获取档案（排除已删除）
 export const getUserProfileById = (id) => {
-  const stmt = db.prepare('SELECT * FROM user_profiles WHERE id = ?');
+  const stmt = db.prepare('SELECT * FROM user_profiles WHERE id = ? AND (is_deleted = 0 OR is_deleted IS NULL)');
   const row = stmt.get(id);
   if (!row) return null;
 
@@ -1140,6 +1218,7 @@ export const getUserProfileById = (id) => {
     firstDaYun: row.first_da_yun,
     birthPlace: row.birth_place,
     isDefault: row.is_default === 1,
+    coreDocumentStatus: row.core_document_status || 'pending',
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -1187,10 +1266,25 @@ export const setDefaultProfile = (userId, profileId) => {
   return result.changes > 0;
 };
 
-// 删除用户档案
+// 软删除用户档案（前端调用）
 export const deleteUserProfile = (id) => {
+  const now = new Date().toISOString();
+  const stmt = db.prepare('UPDATE user_profiles SET is_deleted = 1, deleted_at = ?, updated_at = ? WHERE id = ?');
+  const result = stmt.run(now, now, id);
+  return result.changes > 0;
+};
+
+// 硬删除用户档案（管理员用）
+export const hardDeleteUserProfile = (id) => {
   const stmt = db.prepare('DELETE FROM user_profiles WHERE id = ?');
   const result = stmt.run(id);
+  return result.changes > 0;
+};
+
+// 更新档案核心文档状态
+export const updateProfileCoreDocumentStatus = (id, status) => {
+  const stmt = db.prepare('UPDATE user_profiles SET core_document_status = ?, updated_at = ? WHERE id = ?');
+  const result = stmt.run(status, new Date().toISOString(), id);
   return result.changes > 0;
 };
 
@@ -1670,3 +1764,233 @@ export const redeemVoucher = (code, userId) => {
     message: `成功兑换 ${voucher.points} 点券`,
   };
 };
+
+// ============ Email Subscriptions ============
+
+// 创建邮箱订阅记录
+export const createEmailSubscription = (userId) => {
+  const id = `email_sub_${userId}_${Date.now()}`;
+  const now = new Date().toISOString();
+
+  const stmt = db.prepare(`
+    INSERT INTO email_subscriptions (
+      id, user_id, created_at, updated_at
+    ) VALUES (?, ?, ?, ?)
+  `);
+
+  stmt.run(id, userId, now, now);
+
+  return {
+    id,
+    userId,
+    emailVerified: false,
+    verificationToken: null,
+    verificationSentAt: null,
+    verifiedAt: null,
+    subDailyFortune: false,
+    subMonthlyFortune: false,
+    subYearlyFortune: false,
+    subBirthdayReminder: false,
+    subLowPoints: true,
+    subFeatureUpdates: true,
+    subPromotions: false,
+    bindingRewardClaimed: false,
+    subscriptionRewardClaimed: false,
+    createdAt: now,
+    updatedAt: now,
+  };
+};
+
+// 获取邮箱订阅记录
+export const getEmailSubscription = (userId) => {
+  const stmt = db.prepare('SELECT * FROM email_subscriptions WHERE user_id = ?');
+  const row = stmt.get(userId);
+  if (!row) return null;
+
+  return {
+    id: row.id,
+    userId: row.user_id,
+    emailVerified: row.email_verified === 1,
+    verificationToken: row.verification_token,
+    verificationSentAt: row.verification_sent_at,
+    verifiedAt: row.verified_at,
+    subDailyFortune: row.sub_daily_fortune === 1,
+    subMonthlyFortune: row.sub_monthly_fortune === 1,
+    subYearlyFortune: row.sub_yearly_fortune === 1,
+    subBirthdayReminder: row.sub_birthday_reminder === 1,
+    subLowPoints: row.sub_low_points === 1,
+    subFeatureUpdates: row.sub_feature_updates === 1,
+    subPromotions: row.sub_promotions === 1,
+    bindingRewardClaimed: row.binding_reward_claimed === 1,
+    subscriptionRewardClaimed: row.subscription_reward_claimed === 1,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+};
+
+// 更新邮箱订阅设置
+export const updateEmailSubscription = (userId, data) => {
+  const fields = [];
+  const values = [];
+
+  const fieldMap = {
+    emailVerified: 'email_verified',
+    verificationToken: 'verification_token',
+    verificationSentAt: 'verification_sent_at',
+    verifiedAt: 'verified_at',
+    subDailyFortune: 'sub_daily_fortune',
+    subMonthlyFortune: 'sub_monthly_fortune',
+    subYearlyFortune: 'sub_yearly_fortune',
+    subBirthdayReminder: 'sub_birthday_reminder',
+    subLowPoints: 'sub_low_points',
+    subFeatureUpdates: 'sub_feature_updates',
+    subPromotions: 'sub_promotions',
+    bindingRewardClaimed: 'binding_reward_claimed',
+    subscriptionRewardClaimed: 'subscription_reward_claimed',
+  };
+
+  Object.entries(data).forEach(([key, value]) => {
+    if (value !== undefined && fieldMap[key]) {
+      const dbKey = fieldMap[key];
+      fields.push(`${dbKey} = ?`);
+      // Convert boolean to integer for SQLite
+      if (typeof value === 'boolean') {
+        values.push(value ? 1 : 0);
+      } else {
+        values.push(value);
+      }
+    }
+  });
+
+  if (fields.length === 0) return null;
+
+  fields.push('updated_at = ?');
+  values.push(new Date().toISOString());
+  values.push(userId);
+
+  const stmt = db.prepare(`
+    UPDATE email_subscriptions
+    SET ${fields.join(', ')}
+    WHERE user_id = ?
+  `);
+
+  stmt.run(...values);
+  return getEmailSubscription(userId);
+};
+
+// ============ Email Logs ============
+
+// 创建邮件日志
+export const createEmailLog = (data) => {
+  const stmt = db.prepare(`
+    INSERT INTO email_logs (
+      user_id, email_type, recipient, subject, status, error_message, sent_at, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  const now = new Date().toISOString();
+  const result = stmt.run(
+    data.userId || null,
+    data.emailType,
+    data.recipient,
+    data.subject,
+    data.status || 'pending',
+    data.errorMessage || null,
+    data.sentAt || null,
+    now
+  );
+
+  return {
+    id: result.lastInsertRowid,
+    userId: data.userId,
+    emailType: data.emailType,
+    recipient: data.recipient,
+    subject: data.subject,
+    status: data.status || 'pending',
+    errorMessage: data.errorMessage,
+    sentAt: data.sentAt,
+    createdAt: now,
+  };
+};
+
+// 获取用户邮件日志
+export const getEmailLogs = (userId, limit = 50, offset = 0) => {
+  const stmt = db.prepare(`
+    SELECT * FROM email_logs
+    WHERE user_id = ?
+    ORDER BY created_at DESC
+    LIMIT ? OFFSET ?
+  `);
+
+  return stmt.all(userId, limit, offset).map(row => ({
+    id: row.id,
+    userId: row.user_id,
+    emailType: row.email_type,
+    recipient: row.recipient,
+    subject: row.subject,
+    status: row.status,
+    errorMessage: row.error_message,
+    sentAt: row.sent_at,
+    createdAt: row.created_at,
+  }));
+};
+
+// ============ Password Reset Tokens ============
+
+// 创建密码重置令牌
+export const createPasswordResetToken = (userId, token, expiresAt) => {
+  const id = `reset_${userId}_${Date.now()}`;
+  const now = new Date().toISOString();
+
+  const stmt = db.prepare(`
+    INSERT INTO password_reset_tokens (
+      id, user_id, token, expires_at, created_at
+    ) VALUES (?, ?, ?, ?, ?)
+  `);
+
+  stmt.run(id, userId, token, expiresAt, now);
+
+  return {
+    id,
+    userId,
+    token,
+    expiresAt,
+    used: false,
+    createdAt: now,
+  };
+};
+
+// 获取密码重置令牌
+export const getPasswordResetToken = (token) => {
+  const stmt = db.prepare(`
+    SELECT * FROM password_reset_tokens
+    WHERE token = ? AND used = 0 AND expires_at > ?
+  `);
+
+  const row = stmt.get(token, new Date().toISOString());
+  if (!row) return null;
+
+  return {
+    id: row.id,
+    userId: row.user_id,
+    token: row.token,
+    expiresAt: row.expires_at,
+    used: row.used === 1,
+    createdAt: row.created_at,
+  };
+};
+
+// 标记令牌已使用
+export const markPasswordResetTokenUsed = (token) => {
+  const stmt = db.prepare('UPDATE password_reset_tokens SET used = 1 WHERE token = ?');
+  const result = stmt.run(token);
+  return result.changes > 0;
+};
+
+// 清理过期令牌
+export const cleanupExpiredTokens = () => {
+  const stmt = db.prepare('DELETE FROM password_reset_tokens WHERE expires_at <= ? OR used = 1');
+  const result = stmt.run(new Date().toISOString());
+  return result.changes;
+};
+

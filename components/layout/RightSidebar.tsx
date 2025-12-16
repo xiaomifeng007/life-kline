@@ -44,12 +44,12 @@ const CurrentProfileCard: React.FC<{
     return (
       <div className="bg-gradient-to-br from-indigo-50 to-purple-50 border border-indigo-200 rounded-xl p-4">
         <div className="flex items-center gap-3 mb-3">
-          <div className="w-10 h-10 bg-indigo-100 rounded-full flex items-center justify-center">
+          <div className="w-10 h-10 bg-indigo-100 rounded-full flex items-center justify-center flex-shrink-0">
             <User className="w-5 h-5 text-indigo-400" />
           </div>
-          <div>
-            <h3 className="font-bold text-gray-800">创建八字档案</h3>
-            <p className="text-xs text-gray-500">保存八字以查看运势分析</p>
+          <div className="flex-1 min-w-0">
+            <h3 className="font-bold text-gray-800 text-sm sm:text-base truncate">创建八字档案</h3>
+            <p className="text-xs text-gray-500 truncate">保存八字以查看运势分析</p>
           </div>
         </div>
         <button
@@ -66,12 +66,12 @@ const CurrentProfileCard: React.FC<{
     return (
       <div className="bg-gradient-to-br from-gray-50 to-slate-50 border border-gray-200 rounded-xl p-4">
         <div className="flex items-center gap-3 mb-3">
-          <div className="w-10 h-10 bg-gray-100 rounded-full flex items-center justify-center">
+          <div className="w-10 h-10 bg-gray-100 rounded-full flex items-center justify-center flex-shrink-0">
             <User className="w-5 h-5 text-gray-400" />
           </div>
-          <div className="flex-1">
-            <h3 className="font-bold text-gray-800">选择档案</h3>
-            <p className="text-xs text-gray-500">请选择要查看运势的档案</p>
+          <div className="flex-1 min-w-0">
+            <h3 className="font-bold text-gray-800 text-sm sm:text-base truncate">选择档案</h3>
+            <p className="text-xs text-gray-500 truncate">请选择要查看运势的档案</p>
           </div>
         </div>
         <div className="relative">
@@ -79,11 +79,11 @@ const CurrentProfileCard: React.FC<{
             onClick={() => setShowDropdown(!showDropdown)}
             className="w-full py-2 px-3 bg-white border border-gray-200 rounded-lg text-sm text-left flex items-center justify-between hover:border-indigo-300 transition-colors"
           >
-            <span className="text-gray-500">选择档案...</span>
-            <ChevronRight className={`w-4 h-4 text-gray-400 transition-transform ${showDropdown ? 'rotate-90' : ''}`} />
+            <span className="text-gray-500 truncate">选择档案...</span>
+            <ChevronRight className={`w-4 h-4 text-gray-400 transition-transform flex-shrink-0 ${showDropdown ? 'rotate-90' : ''}`} />
           </button>
           {showDropdown && (
-            <div className="absolute z-20 w-full mt-1 bg-white border border-gray-200 rounded-lg shadow-lg py-1">
+            <div className="absolute z-20 w-full mt-1 bg-white border border-gray-200 rounded-lg shadow-lg py-1 max-h-60 overflow-y-auto">
               {profiles.map((p) => (
                 <button
                   key={p.id}
@@ -93,8 +93,8 @@ const CurrentProfileCard: React.FC<{
                   }}
                   className="w-full px-3 py-2 text-left text-sm hover:bg-indigo-50 transition-colors"
                 >
-                  <div className="font-medium text-gray-800">{p.name}</div>
-                  <div className="text-xs text-gray-500">
+                  <div className="font-medium text-gray-800 truncate">{p.name}</div>
+                  <div className="text-xs text-gray-500 truncate">
                     {p.yearPillar} {p.monthPillar} {p.dayPillar} {p.hourPillar}
                   </div>
                 </button>
@@ -108,17 +108,17 @@ const CurrentProfileCard: React.FC<{
 
   return (
     <div className="bg-gradient-to-br from-indigo-50 to-purple-50 border border-indigo-200 rounded-xl p-4">
-      <div className="flex items-center justify-between mb-3">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 bg-indigo-600 rounded-full flex items-center justify-center">
+      <div className="flex items-center justify-between gap-2 mb-3">
+        <div className="flex items-center gap-3 flex-1 min-w-0">
+          <div className="w-10 h-10 bg-indigo-600 rounded-full flex items-center justify-center flex-shrink-0">
             <User className="w-5 h-5 text-white" />
           </div>
-          <div>
-            <h3 className="font-bold text-gray-800">{profile.name}</h3>
-            <p className="text-xs text-gray-500">当前查看档案</p>
+          <div className="flex-1 min-w-0">
+            <h3 className="font-bold text-gray-800 text-sm sm:text-base truncate">{profile.name}</h3>
+            <p className="text-xs text-gray-500 truncate">当前查看档案</p>
           </div>
         </div>
-        <div className="relative">
+        <div className="relative flex-shrink-0">
           <button
             onClick={() => setShowDropdown(!showDropdown)}
             className="p-2 hover:bg-white/50 rounded-lg transition-colors"
@@ -127,7 +127,7 @@ const CurrentProfileCard: React.FC<{
             <ChevronRight className={`w-4 h-4 text-gray-500 transition-transform ${showDropdown ? 'rotate-90' : ''}`} />
           </button>
           {showDropdown && profiles.length > 1 && (
-            <div className="absolute z-20 right-0 w-48 mt-1 bg-white border border-gray-200 rounded-lg shadow-lg py-1">
+            <div className="absolute z-20 right-0 w-48 mt-1 bg-white border border-gray-200 rounded-lg shadow-lg py-1 max-h-60 overflow-y-auto">
               {profiles.filter(p => p.id !== profile.id).map((p) => (
                 <button
                   key={p.id}
@@ -137,7 +137,7 @@ const CurrentProfileCard: React.FC<{
                   }}
                   className="w-full px-3 py-2 text-left text-sm hover:bg-indigo-50 transition-colors"
                 >
-                  <div className="font-medium text-gray-800">{p.name}</div>
+                  <div className="font-medium text-gray-800 truncate">{p.name}</div>
                   <div className="text-xs text-gray-500 truncate">
                     {p.yearPillar} {p.monthPillar} {p.dayPillar} {p.hourPillar}
                   </div>
@@ -149,22 +149,22 @@ const CurrentProfileCard: React.FC<{
       </div>
 
       {/* 四柱显示 */}
-      <div className="grid grid-cols-4 gap-2 mb-3">
-        <div className="text-center bg-white/60 rounded-lg py-2">
-          <div className="text-xs text-gray-500 mb-0.5">年柱</div>
-          <div className="font-bold text-indigo-700 font-serif-sc">{profile.yearPillar}</div>
+      <div className="grid grid-cols-4 gap-1.5 sm:gap-2 mb-3">
+        <div className="text-center bg-white/60 rounded-lg py-1.5 sm:py-2 px-1">
+          <div className="text-xs text-gray-500 mb-0.5 truncate">年柱</div>
+          <div className="font-bold text-xs sm:text-sm text-indigo-700 font-serif-sc truncate">{profile.yearPillar}</div>
         </div>
-        <div className="text-center bg-white/60 rounded-lg py-2">
-          <div className="text-xs text-gray-500 mb-0.5">月柱</div>
-          <div className="font-bold text-indigo-700 font-serif-sc">{profile.monthPillar}</div>
+        <div className="text-center bg-white/60 rounded-lg py-1.5 sm:py-2 px-1">
+          <div className="text-xs text-gray-500 mb-0.5 truncate">月柱</div>
+          <div className="font-bold text-xs sm:text-sm text-indigo-700 font-serif-sc truncate">{profile.monthPillar}</div>
         </div>
-        <div className="text-center bg-white/60 rounded-lg py-2">
-          <div className="text-xs text-gray-500 mb-0.5">日柱</div>
-          <div className="font-bold text-indigo-700 font-serif-sc">{profile.dayPillar}</div>
+        <div className="text-center bg-white/60 rounded-lg py-1.5 sm:py-2 px-1">
+          <div className="text-xs text-gray-500 mb-0.5 truncate">日柱</div>
+          <div className="font-bold text-xs sm:text-sm text-indigo-700 font-serif-sc truncate">{profile.dayPillar}</div>
         </div>
-        <div className="text-center bg-white/60 rounded-lg py-2">
-          <div className="text-xs text-gray-500 mb-0.5">时柱</div>
-          <div className="font-bold text-indigo-700 font-serif-sc">{profile.hourPillar}</div>
+        <div className="text-center bg-white/60 rounded-lg py-1.5 sm:py-2 px-1">
+          <div className="text-xs text-gray-500 mb-0.5 truncate">时柱</div>
+          <div className="font-bold text-xs sm:text-sm text-indigo-700 font-serif-sc truncate">{profile.hourPillar}</div>
         </div>
       </div>
 
@@ -198,29 +198,31 @@ const SaveCurrentBaziPrompt: React.FC<{
     return (
       <div className="bg-gradient-to-br from-amber-50 to-orange-50 border border-amber-200 rounded-xl p-4">
         <div className="flex items-start gap-3">
-          <div className="p-2 bg-amber-100 rounded-lg">
+          <div className="p-2 bg-amber-100 rounded-lg flex-shrink-0">
             <AlertCircle className="w-5 h-5 text-amber-600" />
           </div>
-          <div className="flex-1">
+          <div className="flex-1 min-w-0">
             <h4 className="font-semibold text-gray-800 text-sm mb-1">保存当前命盘</h4>
             <p className="text-xs text-gray-600 mb-3">
               检测到您刚完成一次测算，是否将此八字保存为档案以便查看运势?
             </p>
-            <div className="text-xs text-gray-500 mb-3 bg-white/50 rounded-lg p-2">
+            <div className="text-xs text-gray-500 mb-3 bg-white/50 rounded-lg p-2 overflow-x-auto">
               <span className="font-medium">八字：</span>
-              {currentBazi.yearPillar} {currentBazi.monthPillar} {currentBazi.dayPillar} {currentBazi.hourPillar}
+              <span className="whitespace-nowrap">
+                {currentBazi.yearPillar} {currentBazi.monthPillar} {currentBazi.dayPillar} {currentBazi.hourPillar}
+              </span>
             </div>
             <div className="flex gap-2">
               <button
                 onClick={() => setShowInput(true)}
                 className="flex-1 py-2 bg-amber-500 hover:bg-amber-600 text-white text-sm font-medium rounded-lg flex items-center justify-center gap-1.5"
               >
-                <Save className="w-4 h-4" />
-                保存档案
+                <Save className="w-4 h-4 flex-shrink-0" />
+                <span className="truncate">保存档案</span>
               </button>
               <button
                 onClick={onDismiss}
-                className="px-3 py-2 text-gray-500 hover:text-gray-700 text-sm"
+                className="px-3 py-2 text-gray-500 hover:text-gray-700 text-sm flex-shrink-0"
               >
                 暂不
               </button>
@@ -235,7 +237,7 @@ const SaveCurrentBaziPrompt: React.FC<{
     <div className="bg-gradient-to-br from-amber-50 to-orange-50 border border-amber-200 rounded-xl p-4">
       <div className="flex items-center justify-between mb-3">
         <h4 className="font-semibold text-gray-800 text-sm">为此命盘取个名字</h4>
-        <button onClick={() => setShowInput(false)} className="p-1 hover:bg-amber-100 rounded">
+        <button onClick={() => setShowInput(false)} className="p-1 hover:bg-amber-100 rounded flex-shrink-0">
           <X className="w-4 h-4 text-gray-500" />
         </button>
       </div>
@@ -252,7 +254,7 @@ const SaveCurrentBaziPrompt: React.FC<{
         disabled={!profileName.trim() || saving}
         className="w-full py-2 bg-amber-500 hover:bg-amber-600 disabled:bg-gray-300 text-white text-sm font-medium rounded-lg flex items-center justify-center gap-1.5"
       >
-        {saving ? '保存中...' : <><Check className="w-4 h-4" />确认保存</>}
+        {saving ? '保存中...' : <><Check className="w-4 h-4 flex-shrink-0" />确认保存</>}
       </button>
     </div>
   );
@@ -289,7 +291,6 @@ const MonthlyFortuneCard: React.FC<{ profileId: string | null; onViewDetail: () 
   const [fortune, setFortune] = useState<any>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [fetched, setFetched] = useState(false);
 
   const currentYear = new Date().getFullYear();
   const currentMonth = new Date().getMonth() + 1;
@@ -297,7 +298,6 @@ const MonthlyFortuneCard: React.FC<{ profileId: string | null; onViewDetail: () 
 
   // Reset state when profileId changes (no auto-fetch)
   useEffect(() => {
-    setFetched(false);
     setFortune(null);
     setError(null);
   }, [profileId]);
@@ -321,7 +321,6 @@ const MonthlyFortuneCard: React.FC<{ profileId: string | null; onViewDetail: () 
       setError('获取月度运势失败');
     } finally {
       setLoading(false);
-      setFetched(true);
     }
   };
 
@@ -376,7 +375,7 @@ const MonthlyFortuneCard: React.FC<{ profileId: string | null; onViewDetail: () 
         <div className="space-y-2">
           <p className="text-sm text-gray-500">{error}</p>
           <button
-            onClick={() => { setFetched(false); fetchMonthlyFortune(); }}
+            onClick={() => { fetchMonthlyFortune(); }}
             className="w-full py-1.5 text-sm text-blue-600 hover:bg-blue-50 rounded-lg"
           >
             重试
@@ -405,12 +404,10 @@ const YearlyFortuneCard: React.FC<{ profileId: string | null; onViewDetail: () =
   const [fortune, setFortune] = useState<any>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [fetched, setFetched] = useState(false);
   const currentYear = new Date().getFullYear();
 
   // Reset state when profileId changes (no auto-fetch)
   useEffect(() => {
-    setFetched(false);
     setFortune(null);
     setError(null);
   }, [profileId]);
@@ -432,7 +429,6 @@ const YearlyFortuneCard: React.FC<{ profileId: string | null; onViewDetail: () =
       setError('获取年度运势失败');
     } finally {
       setLoading(false);
-      setFetched(true);
     }
   };
 
@@ -504,7 +500,7 @@ const YearlyFortuneCard: React.FC<{ profileId: string | null; onViewDetail: () =
         <div className="space-y-2">
           <p className="text-sm text-gray-500">{error}</p>
           <button
-            onClick={() => { setFetched(false); fetchYearlyFortune(); }}
+            onClick={() => { fetchYearlyFortune(); }}
             className="w-full py-1.5 text-sm text-amber-600 hover:bg-amber-50 rounded-lg"
           >
             重试
@@ -529,7 +525,7 @@ const RightSidebar: React.FC<RightSidebarProps> = ({
   isLoggedIn,
   userInfo,
   onLogin,
-  onLogout,
+  onLogout: _onLogout,
   onGenerate,
   isAnalysisPanelOpen = false,
 }) => {

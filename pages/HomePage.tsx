@@ -390,7 +390,7 @@ const HomePage: React.FC<HomePageProps> = ({
                     <h2 className="text-xl font-bold font-serif-sc text-gray-800">{userName ? `${userName}的` : ''}命盘分析报告</h2>
                     {fromCache && <span className="px-2 py-1 bg-green-100 text-green-700 text-xs font-bold rounded-full flex items-center gap-1"><CheckCircle className="w-3 h-3" /> 一致性结果</span>}
                   </div>
-                  <div className="flex gap-2 flex-wrap no-print">
+                  <div className="flex gap-2 flex-wrap no-print relative">
                     <button onClick={() => setRightPanelOpen(!rightPanelOpen)} className={`flex items-center gap-1.5 px-3 py-2 border rounded-lg text-sm font-medium transition-all ${rightPanelOpen ? 'bg-indigo-50 text-indigo-600 border-indigo-200' : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50'}`}>
                       {rightPanelOpen ? <PanelRightClose className="w-4 h-4" /> : <PanelRightOpen className="w-4 h-4" />} 详细分析
                     </button>

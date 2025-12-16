@@ -1,18 +1,22 @@
 import React, { useState } from 'react';
-import { Star, Edit, Trash2, Check, Calendar, MapPin, User as UserIcon, TrendingUp } from 'lucide-react';
+import { Star, Edit, Trash2, Check, Calendar, MapPin, User as UserIcon, TrendingUp, AlertCircle, Loader2, CheckCircle, RefreshCw } from 'lucide-react';
 import { UserInput, Gender } from '../../types';
+
+type CoreDocumentStatus = 'pending' | 'generating' | 'ready' | 'failed';
 
 interface ProfileCardProps {
   profile: UserInput & {
     id: string;
     isDefault: boolean;
     createdAt: string;
+    coreDocumentStatus?: CoreDocumentStatus;
   };
   isCurrent?: boolean;
   onEdit: () => void;
   onDelete: () => void;
   onSetDefault: () => void;
   onSelect: () => void;
+  onRegenerateCore: () => void;
 }
 
 const ProfileCard: React.FC<ProfileCardProps> = ({
@@ -21,7 +25,8 @@ const ProfileCard: React.FC<ProfileCardProps> = ({
   onEdit,
   onDelete,
   onSetDefault,
-  onSelect
+  onSelect,
+  onRegenerateCore
 }) => {
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
 
@@ -36,6 +41,41 @@ const ProfileCard: React.FC<ProfileCardProps> = ({
       month: 'short',
       day: 'numeric'
     });
+  };
+
+  const getCoreDocumentBadge = () => {
+    const status = profile.coreDocumentStatus || 'pending';
+
+    switch (status) {
+      case 'pending':
+        return (
+          <div className="flex items-center space-x-1 text-xs text-gray-500">
+            <div className="w-2 h-2 rounded-full bg-gray-400"></div>
+            <span>待生成</span>
+          </div>
+        );
+      case 'generating':
+        return (
+          <div className="flex items-center space-x-1 text-xs text-blue-600">
+            <Loader2 className="w-3 h-3 animate-spin" />
+            <span>生成中</span>
+          </div>
+        );
+      case 'ready':
+        return (
+          <div className="flex items-center space-x-1 text-xs text-green-600">
+            <CheckCircle className="w-3 h-3" />
+            <span>已就绪</span>
+          </div>
+        );
+      case 'failed':
+        return (
+          <div className="flex items-center space-x-1 text-xs text-red-600">
+            <AlertCircle className="w-3 h-3" />
+            <span>生成失败</span>
+          </div>
+        );
+    }
   };
 
   const handleDelete = () => {
@@ -76,13 +116,18 @@ const ProfileCard: React.FC<ProfileCardProps> = ({
       <div className={`bg-white rounded-lg shadow-sm hover:shadow-md transition-shadow p-5 ${
         isCurrent ? 'ring-2 ring-blue-500' : ''
       }`}>
-        {/* Default Badge */}
-        {profile.isDefault && (
-          <div className="flex items-center space-x-1 text-amber-600 text-xs font-medium mb-3">
-            <Star className="w-3 h-3 fill-current" />
-            <span>Default Profile</span>
+        {/* Header with Default Badge and Core Document Status */}
+        <div className="flex items-center justify-between mb-3">
+          {profile.isDefault && (
+            <div className="flex items-center space-x-1 text-amber-600 text-xs font-medium">
+              <Star className="w-3 h-3 fill-current" />
+              <span>Default Profile</span>
+            </div>
+          )}
+          <div className={profile.isDefault ? '' : 'ml-auto'}>
+            {getCoreDocumentBadge()}
           </div>
-        )}
+        </div>
 
         {/* Profile Info */}
         <div className="space-y-3 mb-4">
@@ -152,6 +197,17 @@ const ProfileCard: React.FC<ProfileCardProps> = ({
 
         {/* Action Buttons */}
         <div className="space-y-2">
+          {/* Regenerate button for failed status */}
+          {profile.coreDocumentStatus === 'failed' && (
+            <button
+              onClick={onRegenerateCore}
+              className="w-full py-2 px-3 bg-red-100 text-red-700 rounded-lg hover:bg-red-200 transition-colors text-sm font-medium flex items-center justify-center"
+            >
+              <RefreshCw className="w-4 h-4 mr-1" />
+              重新生成核心文档
+            </button>
+          )}
+
           <button
             onClick={onSelect}
             className={`w-full py-2 px-3 rounded-lg text-sm font-medium transition-colors ${

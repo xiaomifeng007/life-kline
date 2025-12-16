@@ -7,7 +7,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import {
   ScrollText, Briefcase, Coins, Heart, Activity, Users, Star, Info,
   Brain, Bitcoin, Compass, Calendar, Sparkles, TrendingUp, TrendingDown,
-  User, MapPin, Clock, Zap, AlertCircle, CheckCircle, Loader2
+  User, MapPin, Clock, Zap, AlertCircle, CheckCircle, Loader2, RefreshCw
 } from 'lucide-react';
 import ProgressiveSkeleton from './ProgressiveSkeleton';
 import ResultActions from './ResultActions';
@@ -37,7 +37,63 @@ interface ProgressiveAnalysisResultProps {
   onSaveProfile?: (profileName: string) => Promise<void>;
   // 分享回调
   onShare?: () => void;
+  // 档案ID（用于重新生成）
+  profileId?: string;
 }
+
+// 验证结果完整性
+interface ValidationResult {
+  isValid: boolean;
+  issues: string[];
+  score: number;
+}
+
+const validateAnalysisResult = (chartData: any[], analysisData: any): ValidationResult => {
+  const issues: string[] = [];
+  let score = 100;
+
+  // 检查 chartData
+  if (!chartData || !Array.isArray(chartData)) {
+    issues.push('K线数据缺失');
+    score -= 40;
+  } else if (chartData.length === 0) {
+    issues.push('K线数据为空');
+    score -= 40;
+  } else if (chartData.length < 10) {
+    issues.push('K线数据不完整（少于10个数据点）');
+    score -= 30;
+  }
+
+  // 检查 analysisData 核心字段
+  if (!analysisData) {
+    issues.push('分析数据完全缺失');
+    score -= 60;
+  } else {
+    // 检查性格分析
+    if (!analysisData.personality || analysisData.personality.trim().length === 0) {
+      issues.push('性格分析内容为空');
+      score -= 10;
+    }
+
+    // 检查事业分析
+    if (!analysisData.industry || analysisData.industry.trim().length === 0) {
+      issues.push('事业分析内容为空');
+      score -= 10;
+    }
+
+    // 检查财富分析
+    if (!analysisData.wealth || analysisData.wealth.trim().length === 0) {
+      issues.push('财富分析内容为空');
+      score -= 10;
+    }
+  }
+
+  return {
+    isValid: score >= 70,
+    issues,
+    score
+  };
+};
 
 const ScoreBar = ({ score }: { score: number }) => {
   let colorClass = "bg-gray-300";
@@ -141,6 +197,56 @@ const Card = ({ title, icon: Icon, content, score, colorClass, extraBadges, load
           <ScoreBar score={score} />
         </div>
       )}
+    </div>
+  );
+};
+
+// 新增: 结果验证警告横幅
+const ResultValidationWarning: React.FC<{
+  validation: ValidationResult;
+  onRegenerate: () => void;
+  isRegenerating: boolean;
+}> = ({ validation, onRegenerate, isRegenerating }) => {
+  if (validation.isValid) return null;
+
+  return (
+    <div className="bg-amber-50 border-l-4 border-amber-500 p-4 rounded-lg mb-6 animate-fade-in">
+      <div className="flex items-start gap-3">
+        <AlertCircle className="w-5 h-5 text-amber-600 flex-shrink-0 mt-0.5" />
+        <div className="flex-1">
+          <h3 className="text-amber-800 font-bold mb-1">检测到分析结果可能不完整</h3>
+          <p className="text-amber-700 text-sm mb-2">
+            完整性评分: {validation.score}/100
+          </p>
+          {validation.issues.length > 0 && (
+            <ul className="text-amber-700 text-sm space-y-1 mb-3">
+              {validation.issues.map((issue, idx) => (
+                <li key={idx} className="flex items-center gap-1">
+                  <span className="w-1 h-1 bg-amber-600 rounded-full"></span>
+                  {issue}
+                </li>
+              ))}
+            </ul>
+          )}
+          <button
+            onClick={onRegenerate}
+            disabled={isRegenerating}
+            className="flex items-center gap-2 px-4 py-2 bg-amber-600 text-white rounded-lg hover:bg-amber-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed font-medium text-sm"
+          >
+            {isRegenerating ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" />
+                正在重新生成...
+              </>
+            ) : (
+              <>
+                <RefreshCw className="w-4 h-4" />
+                重新生成核心分析
+              </>
+            )}
+          </button>
+        </div>
+      </div>
     </div>
   );
 };
@@ -336,6 +442,7 @@ const ProgressiveAnalysisResult: React.FC<ProgressiveAnalysisResultProps> = ({
   userName,
   onSaveProfile,
   onShare,
+  profileId,
 }) => {
   // Agent状态
   const [agentStatuses, setAgentStatuses] = useState<Record<AgentType, AgentStatus>>({
@@ -356,6 +463,10 @@ const ProgressiveAnalysisResult: React.FC<ProgressiveAnalysisResultProps> = ({
   const [isComplete, setIsComplete] = useState(false);
   const [fromCache, setFromCache] = useState(false);
   const [progressMessages, setProgressMessages] = useState<string[]>([]);
+
+  // 验证和重新生成状态
+  const [validation, setValidation] = useState<ValidationResult | null>(null);
+  const [isRegenerating, setIsRegenerating] = useState(false);
 
   // 更新Agent状态
   const updateAgentStatus = useCallback((agentType: AgentType, update: Partial<AgentStatus>) => {
@@ -577,6 +688,61 @@ const ProgressiveAnalysisResult: React.FC<ProgressiveAnalysisResultProps> = ({
     };
   }, [requestData, analysisUrl, onComplete, onError, updateAgentStatus, mergeAgentData]);
 
+  // 验证分析结果完整性（当分析完成时）
+  useEffect(() => {
+    if (isComplete && analysis && chartData) {
+      const validationResult = validateAnalysisResult(chartData, analysis);
+      setValidation(validationResult);
+
+      if (!validationResult.isValid) {
+        console.warn('[ProgressiveAnalysisResult] 检测到分析结果不完整:', validationResult);
+      }
+    }
+  }, [isComplete, analysis, chartData]);
+
+  // 重新生成核心文档
+  const handleRegenerate = useCallback(async () => {
+    if (!profileId) {
+      onError?.('无法重新生成：缺少档案ID');
+      return;
+    }
+
+    setIsRegenerating(true);
+
+    try {
+      const response = await fetch(`/api/profiles/${profileId}/regenerate`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        credentials: 'include',
+        body: JSON.stringify({
+          reason: '用户手动触发 - 结果不完整'
+        }),
+      });
+
+      if (!response.ok) {
+        throw new Error('重新生成失败');
+      }
+
+      const data = await response.json();
+
+      // 显示成功消息
+      setProgressMessages(prev => [...prev, '✓ 核心文档重新生成已触发']);
+
+      // 等待2秒后刷新页面或重新加载结果
+      setTimeout(() => {
+        window.location.reload();
+      }, 2000);
+
+    } catch (error) {
+      console.error('[ProgressiveAnalysisResult] 重新生成失败:', error);
+      onError?.('重新生成失败，请稍后重试');
+    } finally {
+      setIsRegenerating(false);
+    }
+  }, [profileId, onError]);
+
   // Agent名称映射
   const agentNames: Record<AgentType, string> = {
     core: '核心命理',
@@ -643,6 +809,15 @@ const ProgressiveAnalysisResult: React.FC<ProgressiveAnalysisResultProps> = ({
             resultElementId="result-chart-section"
           />
         </div>
+      )}
+
+      {/* 结果验证警告 */}
+      {validation && !validation.isValid && profileId && (
+        <ResultValidationWarning
+          validation={validation}
+          onRegenerate={handleRegenerate}
+          isRegenerating={isRegenerating}
+        />
       )}
 
       {/* Results Section - Wrapper for image capture */}

@@ -8,6 +8,7 @@ export interface ProfileInfo {
   monthPillar: string;
   dayPillar: string;
   hourPillar: string;
+  isDefault?: boolean;
 }
 
 interface ProfileQuickSwitchProps {

@@ -4,10 +4,13 @@ import ProfileCard from './ProfileCard';
 import CreateProfileModal from './CreateProfileModal';
 import { UserInput, Gender } from '../../types';
 
+type CoreDocumentStatus = 'pending' | 'generating' | 'ready' | 'failed';
+
 interface UserProfile extends UserInput {
   id: string;
   isDefault: boolean;
   createdAt: string;
+  coreDocumentStatus?: CoreDocumentStatus;
 }
 
 interface ProfileManagerProps {
@@ -25,30 +28,51 @@ const ProfileManager: React.FC<ProfileManagerProps> = ({
   const [editingProfile, setEditingProfile] = useState<UserProfile | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // Load profiles from localStorage or API
+  const PROFILES_STORAGE_KEY = 'lifekline_profiles';
+
+  // Load profiles from API first, with localStorage as fallback
   useEffect(() => {
     const loadProfiles = async () => {
+      setIsLoading(true);
       try {
-        setIsLoading(true);
-        // For now, load from localStorage
-        if (typeof window !== 'undefined') {
-          const savedProfiles = localStorage.getItem('lifekline_profiles');
-          if (savedProfiles) {
-            const parsed = JSON.parse(savedProfiles);
-            setProfiles(parsed);
-          }
+        // Try API first
+        const response = await fetch('/api/profiles', { credentials: 'include' });
+        if (response.ok) {
+          const data = await response.json();
+          const apiProfiles: UserProfile[] = data.profiles.map((p: any) => ({
+            id: p.id,
+            name: p.name,
+            gender: p.gender,
+            birthYear: p.birthYear?.toString() || '',
+            yearPillar: p.yearPillar || '',
+            monthPillar: p.monthPillar || '',
+            dayPillar: p.dayPillar || '',
+            hourPillar: p.hourPillar || '',
+            startAge: p.startAge?.toString() || '',
+            firstDaYun: p.firstDaYun || '',
+            birthPlace: p.birthPlace || '',
+            isDefault: p.isDefault || false,
+            coreDocumentStatus: p.coreDocumentStatus || 'pending',
+            createdAt: p.createdAt,
+          }));
+          setProfiles(apiProfiles);
+          // Sync to localStorage as backup
+          localStorage.setItem(PROFILES_STORAGE_KEY, JSON.stringify(apiProfiles));
+          setIsLoading(false);
+          return;
         }
-
-        // TODO: Load from API when backend is ready
-        // const response = await fetch('/api/profiles');
-        // const data = await response.json();
-        // setProfiles(data);
       } catch (err) {
-        setError('Failed to load profiles');
-        console.error('Error loading profiles:', err);
-      } finally {
-        setIsLoading(false);
+        console.error('API fetch failed, using localStorage:', err);
       }
+
+      // Fallback to localStorage
+      if (typeof window !== 'undefined') {
+        const saved = localStorage.getItem(PROFILES_STORAGE_KEY);
+        if (saved) {
+          setProfiles(JSON.parse(saved));
+        }
+      }
+      setIsLoading(false);
     };
 
     loadProfiles();
@@ -111,14 +135,36 @@ const ProfileManager: React.FC<ProfileManagerProps> = ({
       return;
     }
 
-    // If deleting default profile, make another one default
-    let updatedProfiles = profiles.filter(p => p.id !== profileId);
+    try {
+      const response = await fetch(`/api/profiles/${profileId}`, {
+        method: 'DELETE',
+        credentials: 'include',
+      });
 
+      if (response.ok) {
+        // If deleting default profile, make another one default
+        let updatedProfiles = profiles.filter(p => p.id !== profileId);
+        if (profileToDelete?.isDefault && updatedProfiles.length > 0) {
+          updatedProfiles[0].isDefault = true;
+        }
+
+        // Remove from local state
+        setProfiles(updatedProfiles);
+        // Update localStorage
+        localStorage.setItem(PROFILES_STORAGE_KEY, JSON.stringify(updatedProfiles));
+        return;
+      }
+    } catch (err) {
+      console.error('API delete failed, using localStorage only:', err);
+    }
+
+    // Fallback to localStorage only delete
+    let updatedProfiles = profiles.filter(p => p.id !== profileId);
     if (profileToDelete?.isDefault && updatedProfiles.length > 0) {
       updatedProfiles[0].isDefault = true;
     }
-
-    await saveProfiles(updatedProfiles);
+    setProfiles(updatedProfiles);
+    localStorage.setItem(PROFILES_STORAGE_KEY, JSON.stringify(updatedProfiles));
   };
 
   const handleSetDefault = async (profileId: string) => {
@@ -128,6 +174,38 @@ const ProfileManager: React.FC<ProfileManagerProps> = ({
     }));
 
     await saveProfiles(updatedProfiles);
+  };
+
+  const handleRegenerateCore = async (profileId: string) => {
+    try {
+      // Update status to generating immediately
+      setProfiles(prev => prev.map(p =>
+        p.id === profileId ? { ...p, coreDocumentStatus: 'generating' as CoreDocumentStatus } : p
+      ));
+
+      const response = await fetch(`/api/profiles/${profileId}/regenerate`, {
+        method: 'POST',
+        credentials: 'include',
+      });
+
+      if (response.ok) {
+        const data = await response.json();
+        // Update with response data
+        setProfiles(prev => prev.map(p =>
+          p.id === profileId ? { ...p, coreDocumentStatus: data.coreDocumentStatus || 'generating' } : p
+        ));
+      } else {
+        // On error, set to failed
+        setProfiles(prev => prev.map(p =>
+          p.id === profileId ? { ...p, coreDocumentStatus: 'failed' as CoreDocumentStatus } : p
+        ));
+      }
+    } catch (err) {
+      console.error('Failed to regenerate core document:', err);
+      setProfiles(prev => prev.map(p =>
+        p.id === profileId ? { ...p, coreDocumentStatus: 'failed' as CoreDocumentStatus } : p
+      ));
+    }
   };
 
   const openEditModal = (profile: UserProfile) => {
@@ -202,6 +280,7 @@ const ProfileManager: React.FC<ProfileManagerProps> = ({
               onDelete={() => handleDeleteProfile(profile.id)}
               onSetDefault={() => handleSetDefault(profile.id)}
               onSelect={() => onProfileSelect?.(profile)}
+              onRegenerateCore={() => handleRegenerateCore(profile.id)}
             />
           ))}
         </div>

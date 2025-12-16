@@ -20,9 +20,11 @@ import {
   LogOut,
   Ticket,
   Check,
-  X
+  X,
+  Mail
 } from 'lucide-react';
 import ProfileManager from '../components/profile/ProfileManager';
+import EmailSubscriptionManager from '../components/email/EmailSubscriptionManager';
 import { UserInput, Gender, LifeDestinyResult, HistoryListItem, UserProfile } from '../types';
 
 interface DashboardStats {
@@ -59,7 +61,7 @@ const DashboardPage: React.FC<DashboardPageProps> = ({
 }) => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const [activeTab, setActiveTab] = useState<'overview' | 'profiles' | 'fortune' | 'history'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'profiles' | 'fortune' | 'history' | 'email'>('overview');
   const [stats, setStats] = useState<DashboardStats>({
     profileCount: 0,
     totalAnalyses: 0,
@@ -82,7 +84,7 @@ const DashboardPage: React.FC<DashboardPageProps> = ({
   // Handle tab from URL
   useEffect(() => {
     const tab = searchParams.get('tab');
-    if (tab && ['overview', 'profiles', 'fortune', 'history'].includes(tab)) {
+    if (tab && ['overview', 'profiles', 'fortune', 'history', 'email'].includes(tab)) {
       setActiveTab(tab as any);
     }
   }, [searchParams]);
@@ -227,7 +229,7 @@ const DashboardPage: React.FC<DashboardPageProps> = ({
 
   const formatDate = (dateStr: string) => {
     const date = new Date(dateStr);
-    return date.toLocaleDateString('en-US', {
+    return date.toLocaleDateString('zh-CN', {
       month: 'short',
       day: 'numeric',
       year: 'numeric',
@@ -243,9 +245,14 @@ const DashboardPage: React.FC<DashboardPageProps> = ({
     const diffHours = Math.floor(diffMs / (1000 * 60 * 60));
     const diffDays = Math.floor(diffHours / 24);
 
-    if (diffDays > 0) return `${diffDays}d ago`;
-    if (diffHours > 0) return `${diffHours}h ago`;
-    return 'Just now';
+    if (diffDays > 0) return `${diffDays}天前`;
+    if (diffHours > 0) return `${diffHours}小时前`;
+    return '刚刚';
+  };
+
+  const refreshUserInfo = () => {
+    // Trigger a page reload to refresh user points
+    window.location.reload();
   };
 
   if (!isLoggedIn) {
@@ -255,15 +262,15 @@ const DashboardPage: React.FC<DashboardPageProps> = ({
           <div className="w-16 h-16 bg-indigo-100 rounded-full flex items-center justify-center mx-auto mb-4">
             <User className="w-8 h-8 text-indigo-600" />
           </div>
-          <h2 className="text-2xl font-bold text-gray-900 mb-2">Sign In Required</h2>
+          <h2 className="text-2xl font-bold text-gray-900 mb-2">需要登录</h2>
           <p className="text-gray-600 mb-6">
-            Please sign in to access your dashboard and manage your profiles
+            请登录以访问您的个人中心和管理档案
           </p>
           <button
             onClick={onLoginClick}
             className="w-full py-3 bg-gradient-to-r from-indigo-600 to-purple-600 text-white font-bold rounded-lg hover:from-indigo-700 hover:to-purple-700 transition-all"
           >
-            Sign In
+            登录
           </button>
         </div>
       </div>
@@ -274,37 +281,37 @@ const DashboardPage: React.FC<DashboardPageProps> = ({
     <div className="min-h-screen bg-gray-50">
       {/* Header */}
       <div className="bg-white border-b border-gray-200">
-        <div className="max-w-4xl mx-auto px-6 py-6">
-          <div className="flex items-center justify-between mb-4">
-            <div>
-              <h1 className="text-3xl font-bold text-gray-900">Dashboard</h1>
-              <p className="text-gray-600 mt-1">Welcome back, {userInfo?.email}</p>
+        <div className="max-w-4xl mx-auto px-4 sm:px-6 py-4 sm:py-6">
+          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 sm:gap-0 mb-4">
+            <div className="flex-1 min-w-0">
+              <h1 className="text-2xl sm:text-3xl font-bold text-gray-900">个人中心</h1>
+              <p className="text-sm sm:text-base text-gray-600 mt-1 truncate">{userInfo?.email}</p>
             </div>
             <button
               onClick={onLogout}
-              className="flex items-center space-x-2 px-4 py-2 text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded-lg transition-colors"
+              className="flex items-center space-x-2 px-3 sm:px-4 py-2 text-sm sm:text-base text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded-lg transition-colors whitespace-nowrap"
             >
-              <LogOut className="w-5 h-5" />
-              <span>Logout</span>
+              <LogOut className="w-4 h-4 sm:w-5 sm:h-5" />
+              <span>退出登录</span>
             </button>
           </div>
 
           {/* Points Balance with Animation */}
-          <div className="bg-gradient-to-r from-indigo-600 to-purple-600 rounded-2xl p-6 text-white">
+          <div className="bg-gradient-to-r from-indigo-600 to-purple-600 rounded-xl sm:rounded-2xl p-4 sm:p-6 text-white">
             <div className="flex items-center justify-between">
-              <div>
+              <div className="flex-1 min-w-0">
                 <div className="flex items-center space-x-2 mb-2">
-                  <Coins className="w-6 h-6" />
-                  <span className="text-lg font-medium">积分余额</span>
+                  <Coins className="w-5 h-5 sm:w-6 sm:h-6" />
+                  <span className="text-base sm:text-lg font-medium">积分余额</span>
                 </div>
-                <div className="text-4xl font-bold">
+                <div className="text-3xl sm:text-4xl font-bold">
                   {animatedPoints.toLocaleString()}
                 </div>
-                <p className="text-indigo-100 mt-1">可用于分析测算</p>
+                <p className="text-xs sm:text-sm text-indigo-100 mt-1">可用于分析测算</p>
               </div>
-              <div className="text-right">
-                <div className="text-2xl mb-1">🎯</div>
-                <p className="text-sm text-indigo-100">等级 {Math.floor((userInfo?.points || 0) / 100) + 1}</p>
+              <div className="text-right flex-shrink-0 ml-4">
+                <div className="text-xl sm:text-2xl mb-1">🎯</div>
+                <p className="text-xs sm:text-sm text-indigo-100 whitespace-nowrap">等级 {Math.floor((userInfo?.points || 0) / 100) + 1}</p>
               </div>
             </div>
 
@@ -373,77 +380,78 @@ const DashboardPage: React.FC<DashboardPageProps> = ({
       </div>
 
       {/* Quick Actions */}
-      <div className="max-w-4xl mx-auto px-6 py-6">
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+      <div className="max-w-4xl mx-auto px-4 sm:px-6 py-4 sm:py-6">
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
           <button
             onClick={handleAddProfile}
-            className="bg-white p-4 rounded-xl shadow-sm hover:shadow-md transition-shadow text-center group"
+            className="bg-white p-3 sm:p-4 rounded-xl shadow-sm hover:shadow-md transition-shadow text-center group"
           >
-            <div className="w-12 h-12 bg-blue-100 rounded-full flex items-center justify-center mx-auto mb-2 group-hover:bg-blue-200 transition-colors">
-              <Plus className="w-6 h-6 text-blue-600" />
+            <div className="w-10 h-10 sm:w-12 sm:h-12 bg-blue-100 rounded-full flex items-center justify-center mx-auto mb-2 group-hover:bg-blue-200 transition-colors">
+              <Plus className="w-5 h-5 sm:w-6 sm:h-6 text-blue-600" />
             </div>
-            <span className="text-sm font-medium text-gray-700">Add Profile</span>
+            <span className="text-xs sm:text-sm font-medium text-gray-700 block truncate px-1">添加档案</span>
           </button>
 
           <button
             onClick={handleViewHistory}
-            className="bg-white p-4 rounded-xl shadow-sm hover:shadow-md transition-shadow text-center group"
+            className="bg-white p-3 sm:p-4 rounded-xl shadow-sm hover:shadow-md transition-shadow text-center group"
           >
-            <div className="w-12 h-12 bg-green-100 rounded-full flex items-center justify-center mx-auto mb-2 group-hover:bg-green-200 transition-colors">
-              <History className="w-6 h-6 text-green-600" />
+            <div className="w-10 h-10 sm:w-12 sm:h-12 bg-green-100 rounded-full flex items-center justify-center mx-auto mb-2 group-hover:bg-green-200 transition-colors">
+              <History className="w-5 h-5 sm:w-6 sm:h-6 text-green-600" />
             </div>
-            <span className="text-sm font-medium text-gray-700">View History</span>
+            <span className="text-xs sm:text-sm font-medium text-gray-700 block truncate px-1">查看历史</span>
           </button>
 
           <button
             onClick={() => navigate('/knowledge')}
-            className="bg-white p-4 rounded-xl shadow-sm hover:shadow-md transition-shadow text-center group"
+            className="bg-white p-3 sm:p-4 rounded-xl shadow-sm hover:shadow-md transition-shadow text-center group"
           >
-            <div className="w-12 h-12 bg-purple-100 rounded-full flex items-center justify-center mx-auto mb-2 group-hover:bg-purple-200 transition-colors">
-              <TrendingUp className="w-6 h-6 text-purple-600" />
+            <div className="w-10 h-10 sm:w-12 sm:h-12 bg-purple-100 rounded-full flex items-center justify-center mx-auto mb-2 group-hover:bg-purple-200 transition-colors">
+              <TrendingUp className="w-5 h-5 sm:w-6 sm:h-6 text-purple-600" />
             </div>
-            <span className="text-sm font-medium text-gray-700">Learn More</span>
+            <span className="text-xs sm:text-sm font-medium text-gray-700 block truncate px-1">了解更多</span>
           </button>
 
           <button
             onClick={() => navigate('/cases')}
-            className="bg-white p-4 rounded-xl shadow-sm hover:shadow-md transition-shadow text-center group"
+            className="bg-white p-3 sm:p-4 rounded-xl shadow-sm hover:shadow-md transition-shadow text-center group"
           >
-            <div className="w-12 h-12 bg-amber-100 rounded-full flex items-center justify-center mx-auto mb-2 group-hover:bg-amber-200 transition-colors">
-              <Eye className="w-6 h-6 text-amber-600" />
+            <div className="w-10 h-10 sm:w-12 sm:h-12 bg-amber-100 rounded-full flex items-center justify-center mx-auto mb-2 group-hover:bg-amber-200 transition-colors">
+              <Eye className="w-5 h-5 sm:w-6 sm:h-6 text-amber-600" />
             </div>
-            <span className="text-sm font-medium text-gray-700">Browse Cases</span>
+            <span className="text-xs sm:text-sm font-medium text-gray-700 block truncate px-1">浏览案例</span>
           </button>
         </div>
       </div>
 
       {/* Tabs */}
-      <div className="max-w-4xl mx-auto px-6">
-        <div className="bg-white rounded-xl shadow-sm">
-          <div className="flex border-b border-gray-200">
+      <div className="max-w-4xl mx-auto px-4 sm:px-6">
+        <div className="bg-white rounded-xl shadow-sm overflow-hidden">
+          <div className="flex border-b border-gray-200 overflow-x-auto scrollbar-hide">
             {[
-              { id: 'overview', label: 'Overview', icon: TrendingUp },
-              { id: 'profiles', label: 'Profiles', icon: User },
-              { id: 'fortune', label: 'Fortune', icon: Star },
-              { id: 'history', label: 'History', icon: History }
+              { id: 'overview', label: '概览', icon: TrendingUp },
+              { id: 'profiles', label: '我的档案', icon: User },
+              { id: 'fortune', label: '运势', icon: Star },
+              { id: 'history', label: '历史', icon: History },
+              { id: 'email', label: '邮件设置', icon: Mail }
             ].map(tab => (
               <button
                 key={tab.id}
                 onClick={() => setActiveTab(tab.id as any)}
-                className={`flex-1 flex items-center justify-center space-x-2 py-4 px-6 font-medium transition-colors ${
+                className={`flex-1 flex items-center justify-center space-x-1.5 sm:space-x-2 py-3 sm:py-4 px-3 sm:px-6 font-medium text-sm sm:text-base transition-colors whitespace-nowrap min-w-0 ${
                   activeTab === tab.id
                     ? 'text-indigo-600 border-b-2 border-indigo-600 bg-indigo-50'
                     : 'text-gray-600 hover:text-gray-900 hover:bg-gray-50'
                 }`}
               >
-                <tab.icon className="w-5 h-5" />
-                <span>{tab.label}</span>
+                <tab.icon className="w-4 h-4 sm:w-5 sm:h-5 flex-shrink-0" />
+                <span className="truncate">{tab.label}</span>
               </button>
             ))}
           </div>
 
           {/* Tab Content */}
-          <div className="p-6">
+          <div className="p-4 sm:p-6">
             {isLoading ? (
               <div className="flex items-center justify-center py-12">
                 <Loader2 className="w-8 h-8 text-indigo-600 animate-spin" />
@@ -455,7 +463,7 @@ const DashboardPage: React.FC<DashboardPageProps> = ({
                   onClick={() => window.location.reload()}
                   className="text-indigo-600 hover:text-indigo-800"
                 >
-                  Try Again
+                  重试
                 </button>
               </div>
             ) : (
@@ -464,74 +472,74 @@ const DashboardPage: React.FC<DashboardPageProps> = ({
                 {activeTab === 'overview' && (
                   <div className="space-y-6">
                     {/* Stats Grid */}
-                    <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                      <div className="bg-gray-50 p-4 rounded-lg">
-                        <div className="text-2xl font-bold text-gray-900">{stats.profileCount}</div>
-                        <div className="text-sm text-gray-600">Profiles</div>
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
+                      <div className="bg-gray-50 p-3 sm:p-4 rounded-lg">
+                        <div className="text-xl sm:text-2xl font-bold text-gray-900">{stats.profileCount}</div>
+                        <div className="text-xs sm:text-sm text-gray-600 truncate">档案数</div>
                       </div>
-                      <div className="bg-gray-50 p-4 rounded-lg">
-                        <div className="text-2xl font-bold text-gray-900">{stats.totalAnalyses}</div>
-                        <div className="text-sm text-gray-600">Analyses</div>
+                      <div className="bg-gray-50 p-3 sm:p-4 rounded-lg">
+                        <div className="text-xl sm:text-2xl font-bold text-gray-900">{stats.totalAnalyses}</div>
+                        <div className="text-xs sm:text-sm text-gray-600 truncate">分析次数</div>
                       </div>
-                      <div className="bg-gray-50 p-4 rounded-lg">
-                        <div className="text-2xl font-bold text-gray-900">{stats.totalShares}</div>
-                        <div className="text-sm text-gray-600">Shares</div>
+                      <div className="bg-gray-50 p-3 sm:p-4 rounded-lg">
+                        <div className="text-xl sm:text-2xl font-bold text-gray-900">{stats.totalShares}</div>
+                        <div className="text-xs sm:text-sm text-gray-600 truncate">分享次数</div>
                       </div>
-                      <div className="bg-gray-50 p-4 rounded-lg">
-                        <div className="text-2xl font-bold text-gray-900">{stats.pointsEarned}</div>
-                        <div className="text-sm text-gray-600">Points Earned</div>
+                      <div className="bg-gray-50 p-3 sm:p-4 rounded-lg">
+                        <div className="text-xl sm:text-2xl font-bold text-gray-900">{stats.pointsEarned}</div>
+                        <div className="text-xs sm:text-sm text-gray-600 truncate">获得积分</div>
                       </div>
                     </div>
 
                     {/* Recent Activity */}
-                    <div className="grid md:grid-cols-2 gap-6">
+                    <div className="grid gap-6 md:grid-cols-2">
                       {/* Recent Analyses */}
                       <div>
-                        <h3 className="text-lg font-semibold text-gray-900 mb-3">Recent Analyses</h3>
+                        <h3 className="text-base sm:text-lg font-semibold text-gray-900 mb-3">最近分析</h3>
                         <div className="space-y-2">
                           {recentAnalyses.length > 0 ? (
                             recentAnalyses.slice(0, 3).map(analysis => (
-                              <div key={analysis.id} className="flex items-center justify-between p-3 bg-gray-50 rounded-lg">
-                                <div className="flex-1">
-                                  <div className="font-medium text-gray-900 truncate">{analysis.summary}</div>
-                                  <div className="text-sm text-gray-500">{formatTime(analysis.createdAt)}</div>
+                              <div key={analysis.id} className="flex items-center justify-between p-3 bg-gray-50 rounded-lg gap-2">
+                                <div className="flex-1 min-w-0">
+                                  <div className="font-medium text-sm sm:text-base text-gray-900 truncate">{analysis.summary}</div>
+                                  <div className="text-xs sm:text-sm text-gray-500 truncate">{formatTime(analysis.createdAt)}</div>
                                 </div>
-                                <ChevronRight className="w-4 h-4 text-gray-400" />
+                                <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
                               </div>
                             ))
                           ) : (
-                            <p className="text-gray-500 text-center py-4">No analyses yet</p>
+                            <p className="text-sm text-gray-500 text-center py-4">暂无分析记录</p>
                           )}
                         </div>
                       </div>
 
                       {/* Recent Rewards */}
                       <div>
-                        <h3 className="text-lg font-semibold text-gray-900 mb-3">Share Rewards</h3>
+                        <h3 className="text-base sm:text-lg font-semibold text-gray-900 mb-3">分享奖励</h3>
                         <div className="space-y-2">
                           {shareRewards.length > 0 ? (
                             shareRewards.slice(0, 3).map(reward => (
-                              <div key={reward.id} className="flex items-center justify-between p-3 bg-green-50 rounded-lg">
-                                <div className="flex-1">
-                                  <div className="font-medium text-gray-900">Points Earned</div>
-                                  <div className="text-sm text-gray-500">{formatTime(reward.createdAt)}</div>
+                              <div key={reward.id} className="flex items-center justify-between p-3 bg-green-50 rounded-lg gap-2">
+                                <div className="flex-1 min-w-0">
+                                  <div className="font-medium text-sm sm:text-base text-gray-900">获得积分</div>
+                                  <div className="text-xs sm:text-sm text-gray-500 truncate">{formatTime(reward.createdAt)}</div>
                                 </div>
-                                <span className="text-green-600 font-medium">+{reward.points}</span>
+                                <span className="text-green-600 font-medium whitespace-nowrap flex-shrink-0">+{reward.points}</span>
                               </div>
                             ))
                           ) : (
-                            <p className="text-gray-500 text-center py-4">No rewards yet</p>
+                            <p className="text-sm text-gray-500 text-center py-4">暂无奖励记录</p>
                           )}
                         </div>
                       </div>
                     </div>
 
                     {/* Fortune Preview */}
-                    <div className="bg-gradient-to-r from-purple-50 to-indigo-50 p-6 rounded-xl">
-                      <h3 className="text-lg font-semibold text-gray-900 mb-3">Today's Fortune</h3>
-                      <div className="text-gray-700">
+                    <div className="bg-gradient-to-r from-purple-50 to-indigo-50 p-4 sm:p-6 rounded-xl">
+                      <h3 className="text-base sm:text-lg font-semibold text-gray-900 mb-3">今日运势</h3>
+                      <div className="text-sm sm:text-base text-gray-700">
                         <p className="mb-2">🌟 Your luck is looking positive today! Consider making important decisions.</p>
-                        <p className="text-sm text-gray-600">Lucky numbers: 7, 14, 21 | Lucky color: Blue</p>
+                        <p className="text-xs sm:text-sm text-gray-600">Lucky numbers: 7, 14, 21 | Lucky color: Blue</p>
                       </div>
                     </div>
                   </div>
@@ -546,33 +554,33 @@ const DashboardPage: React.FC<DashboardPageProps> = ({
                 {activeTab === 'fortune' && (
                   <div className="space-y-6">
                     <div className="text-center py-12">
-                      <div className="text-6xl mb-4">🔮</div>
-                      <h3 className="text-xl font-semibold text-gray-900 mb-2">Fortune Predictions</h3>
-                      <p className="text-gray-600 mb-6">Get personalized fortune readings based on your Bazi analysis</p>
+                      <div className="text-5xl sm:text-6xl mb-4">🔮</div>
+                      <h3 className="text-lg sm:text-xl font-semibold text-gray-900 mb-2">运势预测</h3>
+                      <p className="text-sm sm:text-base text-gray-600 mb-6 px-4">获取基于您八字分析的个性化运势解读</p>
                       <button
                         onClick={() => navigate('/')}
-                        className="px-6 py-3 bg-gradient-to-r from-purple-600 to-indigo-600 text-white font-medium rounded-lg hover:from-purple-700 hover:to-indigo-700 transition-all"
+                        className="px-4 sm:px-6 py-2 sm:py-3 bg-gradient-to-r from-purple-600 to-indigo-600 text-white text-sm sm:text-base font-medium rounded-lg hover:from-purple-700 hover:to-indigo-700 transition-all"
                       >
-                        Start New Analysis
+                        开始新分析
                       </button>
                     </div>
 
-                    <div className="grid md:grid-cols-2 gap-6">
-                      <div className="bg-amber-50 p-6 rounded-xl">
-                        <h4 className="font-semibold text-gray-900 mb-2">📅 This Week</h4>
-                        <p className="text-gray-700">A favorable week for career opportunities. Stay open to new connections.</p>
+                    <div className="grid gap-4 sm:gap-6 md:grid-cols-2">
+                      <div className="bg-amber-50 p-4 sm:p-6 rounded-xl">
+                        <h4 className="font-semibold text-sm sm:text-base text-gray-900 mb-2">📅 本周运势</h4>
+                        <p className="text-xs sm:text-sm text-gray-700">A favorable week for career opportunities. Stay open to new connections.</p>
                       </div>
-                      <div className="bg-blue-50 p-6 rounded-xl">
-                        <h4 className="font-semibold text-gray-900 mb-2">💰 Wealth Outlook</h4>
-                        <p className="text-gray-700">Financial stability is improving. Avoid impulsive investments.</p>
+                      <div className="bg-blue-50 p-4 sm:p-6 rounded-xl">
+                        <h4 className="font-semibold text-sm sm:text-base text-gray-900 mb-2">💰 财运展望</h4>
+                        <p className="text-xs sm:text-sm text-gray-700">Financial stability is improving. Avoid impulsive investments.</p>
                       </div>
-                      <div className="bg-pink-50 p-6 rounded-xl">
-                        <h4 className="font-semibold text-gray-900 mb-2">❤️ Relationships</h4>
-                        <p className="text-gray-700">Harmonious relationships await. Express your feelings honestly.</p>
+                      <div className="bg-pink-50 p-4 sm:p-6 rounded-xl">
+                        <h4 className="font-semibold text-sm sm:text-base text-gray-900 mb-2">❤️ 感情运势</h4>
+                        <p className="text-xs sm:text-sm text-gray-700">Harmonious relationships await. Express your feelings honestly.</p>
                       </div>
-                      <div className="bg-green-50 p-6 rounded-xl">
-                        <h4 className="font-semibold text-gray-900 mb-2">🌟 Health</h4>
-                        <p className="text-gray-700">Energy levels are high. Maintain your exercise routine.</p>
+                      <div className="bg-green-50 p-4 sm:p-6 rounded-xl">
+                        <h4 className="font-semibold text-sm sm:text-base text-gray-900 mb-2">🌟 健康运势</h4>
+                        <p className="text-xs sm:text-sm text-gray-700">Energy levels are high. Maintain your exercise routine.</p>
                       </div>
                     </div>
                   </div>
@@ -582,51 +590,59 @@ const DashboardPage: React.FC<DashboardPageProps> = ({
                 {activeTab === 'history' && (
                   <div className="space-y-4">
                     <div className="flex items-center justify-between mb-4">
-                      <h3 className="text-lg font-semibold text-gray-900">Analysis History</h3>
+                      <h3 className="text-base sm:text-lg font-semibold text-gray-900">分析历史</h3>
                       <button
                         onClick={() => navigate('/')}
-                        className="text-indigo-600 hover:text-indigo-800 text-sm"
+                        className="text-indigo-600 hover:text-indigo-800 text-xs sm:text-sm"
                       >
-                        View All
+                        查看全部
                       </button>
                     </div>
 
                     {recentAnalyses.length > 0 ? (
                       recentAnalyses.map(analysis => (
-                        <div key={analysis.id} className="bg-gray-50 p-4 rounded-lg">
-                          <div className="flex items-start justify-between">
-                            <div className="flex-1">
-                              <h4 className="font-medium text-gray-900">{analysis.summary}</h4>
-                              <div className="flex items-center space-x-4 mt-2 text-sm text-gray-500">
+                        <div key={analysis.id} className="bg-gray-50 p-3 sm:p-4 rounded-lg">
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="flex-1 min-w-0">
+                              <h4 className="font-medium text-sm sm:text-base text-gray-900 truncate">{analysis.summary}</h4>
+                              <div className="flex flex-wrap items-center gap-x-3 sm:gap-x-4 gap-y-1 mt-2 text-xs sm:text-sm text-gray-500">
                                 <span className="flex items-center">
-                                  <Calendar className="w-4 h-4 mr-1" />
-                                  {formatDate(analysis.createdAt)}
+                                  <Calendar className="w-3 h-3 sm:w-4 sm:h-4 mr-1 flex-shrink-0" />
+                                  <span className="truncate">{formatDate(analysis.createdAt)}</span>
                                 </span>
-                                <span className="flex items-center">
-                                  <Coins className="w-4 h-4 mr-1" />
+                                <span className="flex items-center whitespace-nowrap">
+                                  <Coins className="w-3 h-3 sm:w-4 sm:h-4 mr-1 flex-shrink-0" />
                                   {analysis.cost} points
                                 </span>
                               </div>
                             </div>
-                            <button className="text-gray-400 hover:text-gray-600">
-                              <ChevronRight className="w-5 h-5" />
+                            <button className="text-gray-400 hover:text-gray-600 flex-shrink-0">
+                              <ChevronRight className="w-4 h-4 sm:w-5 sm:h-5" />
                             </button>
                           </div>
                         </div>
                       ))
                     ) : (
                       <div className="text-center py-12">
-                        <History className="w-12 h-12 text-gray-300 mx-auto mb-3" />
-                        <p className="text-gray-500 mb-4">No analysis history yet</p>
+                        <History className="w-10 h-10 sm:w-12 sm:h-12 text-gray-300 mx-auto mb-3" />
+                        <p className="text-sm sm:text-base text-gray-500 mb-4">暂无分析历史</p>
                         <button
                           onClick={() => navigate('/')}
-                          className="text-indigo-600 hover:text-indigo-800"
+                          className="text-sm sm:text-base text-indigo-600 hover:text-indigo-800"
                         >
-                          Start Your First Analysis
+                          开始您的第一次分析
                         </button>
                       </div>
                     )}
                   </div>
+                )}
+
+                {/* Email Settings Tab */}
+                {activeTab === 'email' && (
+                  <EmailSubscriptionManager
+                    userPoints={userInfo?.points || 0}
+                    onPointsChange={refreshUserInfo}
+                  />
                 )}
               </>
             )}

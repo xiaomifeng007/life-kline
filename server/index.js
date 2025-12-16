@@ -5,6 +5,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { nanoid } from 'nanoid';
 import fetch from 'node-fetch';
+import crypto from 'crypto';
 
 // 使用新的 SQLite 数据库
 import {
@@ -45,6 +46,7 @@ import {
   setDefaultProfile,
   getUserPreferences,
   updateUserPreferences,
+  updateProfileCoreDocumentStatus,
   // 新增运势相关函数
   saveDailyFortuneDetail,
   getDailyFortuneDetail,
@@ -60,16 +62,26 @@ import {
   getTrendingCelebrityCases,
   getCelebrityCaseById,
   incrementCelebrityCaseView,
+  // Email related
+  createEmailSubscription,
+  getEmailSubscription,
+  updateEmailSubscription,
+  createPasswordResetToken,
+  getPasswordResetToken,
+  markPasswordResetTokenUsed,
 } from './database.js';
 import { hashPassword, verifyPassword, signToken, requireAuth, getTokenFromReq, verifyToken } from './auth.js';
+import { sendVerificationEmail, sendPasswordResetEmail } from './emailService.js';
 import { BAZI_SYSTEM_INSTRUCTION, buildUserPrompt } from './prompt.js';
 import { handleAnalyzeStream } from './analyzeStream.js';
 import { handleParallelAnalyzeStream } from './analyzeParallelStream.js';
 import { calculateLifeTimeline, calculate36MonthTimeline, generate36MonthFallbackKLine, calculate7MonthTimeline, generate7MonthFallbackKLine, calculate61DayTimeline, generate61DayFallbackKLine } from './baziCalculator.js';
-import { getCacheStats } from './cacheManager.js';
+import { getCacheStats, computeBaziHash, getCachedAnalysis } from './cacheManager.js';
 import { POINTS_CONFIG, getFeatureCost, checkUserPoints, deductUserPoints } from './pointsManager.js';
 import { AGENT_DAILY_FORTUNE_PROMPT } from './agentPrompts.js';
 import { generateCelebrityAnalysis } from './celebrityAnalyzer.js';
+import { regenerateCoreDocument } from './coreDocumentEngine.js';
+import { startEmailScheduler } from './emailScheduler.js';
 
 dotenv.config();
 
@@ -87,6 +99,8 @@ const FALLBACK_MODELS = [
 
 const FREE_INIT_POINTS = process.env.FREE_INIT_POINTS ? parseInt(process.env.FREE_INIT_POINTS, 10) : 1000;
 const COST_PER_ANALYSIS = process.env.COST_PER_ANALYSIS ? parseInt(process.env.COST_PER_ANALYSIS, 10) : 50;
+const EMAIL_BINDING_REWARD = process.env.EMAIL_BINDING_REWARD ? parseInt(process.env.EMAIL_BINDING_REWARD, 10) : 1000;
+const EMAIL_SUBSCRIPTION_REWARD = process.env.EMAIL_SUBSCRIPTION_REWARD ? parseInt(process.env.EMAIL_SUBSCRIPTION_REWARD, 10) : 1000;
 
 const app = express();
 app.set('trust proxy', 1);
@@ -1307,6 +1321,83 @@ app.post('/api/profiles/:id/set-default', requireAuth(JWT_SECRET), (req, res) =>
   }
 });
 
+// POST /api/profiles/:id/regenerate - Trigger core document regeneration
+app.post('/api/profiles/:id/regenerate', requireAuth(JWT_SECRET), async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { reason } = req.body;
+    const userId = req.auth.sub;
+
+    // Verify profile belongs to user
+    const profile = getUserProfileById(id);
+    if (!profile || profile.userId !== userId) {
+      return res.status(404).json({ error: 'Profile not found' });
+    }
+
+    console.log(`[API] Triggering core document regeneration for profile ${id}, reason: ${reason || '手动触发'}`);
+
+    // Trigger async regeneration via coreDocumentEngine
+    // This runs in the background, so we return immediately
+    regenerateCoreDocument(id, reason || '手动触发')
+      .then(result => {
+        console.log(`[API] Core document regeneration completed for profile ${id}`);
+      })
+      .catch(error => {
+        console.error(`[API] Core document regeneration failed for profile ${id}:`, error);
+      });
+
+    // Return success immediately
+    res.json({
+      success: true,
+      message: '核心文档正在重新生成',
+      status: 'generating'
+    });
+  } catch (error) {
+    console.error('Regenerate error:', error);
+    res.status(500).json({ error: '重新生成失败' });
+  }
+});
+
+// GET /api/profiles/:id/core-document - Get core document for a profile
+app.get('/api/profiles/:id/core-document', requireAuth(JWT_SECRET), async (req, res) => {
+  try {
+    const { id } = req.params;
+    const userId = req.auth.sub;
+
+    const profile = getUserProfileById(id);
+    if (!profile || profile.userId !== userId) {
+      return res.status(404).json({ error: 'Profile not found' });
+    }
+
+    // Get cached analysis using baziHash
+    const baziHash = computeBaziHash(
+      profile.yearPillar,
+      profile.monthPillar,
+      profile.dayPillar,
+      profile.hourPillar
+    );
+
+    const cached = getCachedAnalysis(baziHash, profile.gender);
+
+    if (cached) {
+      res.json({
+        success: true,
+        coreDocument: cached,
+        status: 'ready'
+      });
+    } else {
+      res.json({
+        success: true,
+        coreDocument: null,
+        status: profile.coreDocumentStatus || 'pending'
+      });
+    }
+  } catch (error) {
+    console.error('Get core document error:', error);
+    res.status(500).json({ error: '获取核心文档失败' });
+  }
+});
+
 // GET /api/preferences - Get user preferences
 app.get('/api/preferences', requireAuth(JWT_SECRET), (req, res) => {
   try {
@@ -1350,6 +1441,381 @@ app.put('/api/preferences', requireAuth(JWT_SECRET), (req, res) => {
   } catch (error) {
     console.error('更新用户偏好失败:', error);
     return res.status(500).json({ error: 'INTERNAL_ERROR', message: 'Failed to update preferences' });
+  }
+});
+
+// ============ Email API ============
+
+// POST /api/email/send-verification - Send verification email to logged-in user
+app.post('/api/email/send-verification', requireAuth(JWT_SECRET), async (req, res) => {
+  try {
+    const userId = req.auth.sub;
+    const user = getUserById(userId);
+
+    if (!user) {
+      return res.status(404).json({ error: 'USER_NOT_FOUND', message: '用户不存在' });
+    }
+
+    // Generate verification token
+    const token = crypto.randomBytes(32).toString('hex');
+
+    // Create or update email subscription record
+    let subscription = getEmailSubscription(userId);
+    if (!subscription) {
+      createEmailSubscription({
+        userId,
+        email: user.email,
+        verificationToken: token,
+        emailVerified: 0,
+      });
+    } else {
+      updateEmailSubscription(userId, {
+        verificationToken: token,
+      });
+    }
+
+    // Send verification email
+    await sendVerificationEmail(user.email, token);
+
+    logEvent('info', '发送验证邮件', { email: user.email }, userId, req.ip);
+
+    return res.json({ success: true, message: '验证邮件已发送' });
+
+  } catch (error) {
+    console.error('发送验证邮件失败:', error);
+    return res.status(500).json({ error: 'INTERNAL_ERROR', message: '发送失败，请稍后重试' });
+  }
+});
+
+// POST /api/email/verify - Verify email with token
+app.post('/api/email/verify', async (req, res) => {
+  try {
+    const { token } = req.body;
+
+    if (!token) {
+      return res.status(400).json({ error: 'MISSING_TOKEN', message: '缺少验证令牌' });
+    }
+
+    // Find subscription by token
+    const db = getDb();
+    const subscription = db.prepare('SELECT * FROM email_subscriptions WHERE verification_token = ?').get(token);
+
+    if (!subscription) {
+      return res.status(404).json({ error: 'INVALID_TOKEN', message: '无效的验证令牌' });
+    }
+
+    if (subscription.email_verified === 1) {
+      return res.status(400).json({ error: 'ALREADY_VERIFIED', message: '邮箱已验证' });
+    }
+
+    // Update verification status
+    const now = new Date().toISOString();
+    db.prepare(`
+      UPDATE email_subscriptions
+      SET email_verified = 1, verified_at = ?
+      WHERE user_id = ?
+    `).run(now, subscription.user_id);
+
+    // Award points if not already claimed
+    let pointsAwarded = 0;
+    if (subscription.binding_reward_claimed === 0) {
+      const user = getUserById(subscription.user_id);
+      const newPoints = user.points + EMAIL_BINDING_REWARD;
+      updateUserPoints(subscription.user_id, newPoints);
+
+      db.prepare('UPDATE email_subscriptions SET binding_reward_claimed = 1 WHERE user_id = ?')
+        .run(subscription.user_id);
+
+      pointsAwarded = EMAIL_BINDING_REWARD;
+
+      logEvent('info', '邮箱验证奖励', { points: pointsAwarded }, subscription.user_id, req.ip);
+    }
+
+    logEvent('info', '邮箱验证成功', { email: subscription.email }, subscription.user_id, req.ip);
+
+    const updatedUser = getUserById(subscription.user_id);
+
+    return res.json({
+      success: true,
+      pointsAwarded,
+      newPoints: updatedUser.points
+    });
+
+  } catch (error) {
+    console.error('邮箱验证失败:', error);
+    return res.status(500).json({ error: 'INTERNAL_ERROR', message: '验证失败' });
+  }
+});
+
+// GET /api/email/subscription - Get user's subscription settings
+app.get('/api/email/subscription', requireAuth(JWT_SECRET), (req, res) => {
+  try {
+    const userId = req.auth.sub;
+    const subscription = getEmailSubscription(userId);
+
+    return res.json({
+      subscription: subscription || null,
+      emailVerified: subscription ? subscription.emailVerified === 1 : false
+    });
+
+  } catch (error) {
+    console.error('获取订阅设置失败:', error);
+    return res.status(500).json({ error: 'INTERNAL_ERROR', message: '获取失败' });
+  }
+});
+
+// PUT /api/email/subscription - Update subscription settings
+app.put('/api/email/subscription', requireAuth(JWT_SECRET), (req, res) => {
+  try {
+    const userId = req.auth.sub;
+    const {
+      subDailyFortune,
+      subMonthlyFortune,
+      subYearlyFortune,
+      subBirthdayReminder,
+      subLowPoints,
+      subFeatureUpdates,
+      subPromotions
+    } = req.body;
+
+    let subscription = getEmailSubscription(userId);
+
+    if (!subscription) {
+      const user = getUserById(userId);
+      createEmailSubscription({
+        userId,
+        email: user.email,
+        emailVerified: 0,
+      });
+      subscription = getEmailSubscription(userId);
+    }
+
+    // Check if this is first time enabling any subscription
+    const wasAnySubEnabled = subscription.subDailyFortune || subscription.subMonthlyFortune ||
+                             subscription.subYearlyFortune || subscription.subBirthdayReminder ||
+                             subscription.subLowPoints || subscription.subFeatureUpdates ||
+                             subscription.subPromotions;
+
+    const isAnySubEnabled = subDailyFortune || subMonthlyFortune || subYearlyFortune ||
+                            subBirthdayReminder || subLowPoints || subFeatureUpdates || subPromotions;
+
+    // Update subscription settings
+    const updateData = {};
+    if (subDailyFortune !== undefined) updateData.subDailyFortune = subDailyFortune ? 1 : 0;
+    if (subMonthlyFortune !== undefined) updateData.subMonthlyFortune = subMonthlyFortune ? 1 : 0;
+    if (subYearlyFortune !== undefined) updateData.subYearlyFortune = subYearlyFortune ? 1 : 0;
+    if (subBirthdayReminder !== undefined) updateData.subBirthdayReminder = subBirthdayReminder ? 1 : 0;
+    if (subLowPoints !== undefined) updateData.subLowPoints = subLowPoints ? 1 : 0;
+    if (subFeatureUpdates !== undefined) updateData.subFeatureUpdates = subFeatureUpdates ? 1 : 0;
+    if (subPromotions !== undefined) updateData.subPromotions = subPromotions ? 1 : 0;
+
+    updateEmailSubscription(userId, updateData);
+
+    // Award points for first subscription
+    let pointsAwarded = 0;
+    if (!wasAnySubEnabled && isAnySubEnabled && subscription.subscription_reward_claimed === 0) {
+      const user = getUserById(userId);
+      const newPoints = user.points + EMAIL_SUBSCRIPTION_REWARD;
+      updateUserPoints(userId, newPoints);
+
+      const db = getDb();
+      db.prepare('UPDATE email_subscriptions SET subscription_reward_claimed = 1 WHERE user_id = ?')
+        .run(userId);
+
+      pointsAwarded = EMAIL_SUBSCRIPTION_REWARD;
+
+      logEvent('info', '订阅邮件奖励', { points: pointsAwarded }, userId, req.ip);
+    }
+
+    const updatedSubscription = getEmailSubscription(userId);
+
+    logEvent('info', '更新邮件订阅', updateData, userId, req.ip);
+
+    return res.json({
+      success: true,
+      subscription: updatedSubscription,
+      pointsAwarded: pointsAwarded > 0 ? pointsAwarded : undefined
+    });
+
+  } catch (error) {
+    console.error('更新订阅设置失败:', error);
+    return res.status(500).json({ error: 'INTERNAL_ERROR', message: '更新失败' });
+  }
+});
+
+// POST /api/auth/forgot-password - Request password reset
+app.post('/api/auth/forgot-password', async (req, res) => {
+  try {
+    const { email } = req.body;
+
+    if (!email) {
+      return res.status(400).json({ error: 'MISSING_EMAIL', message: '请输入邮箱' });
+    }
+
+    const user = getUserByEmail(sanitizeEmail(email));
+    if (!user) {
+      // Don't reveal if email exists for security
+      return res.json({ success: true, message: '重置邮件已发送' });
+    }
+
+    // Generate reset token
+    const token = crypto.randomBytes(32).toString('hex');
+    const expiresAt = new Date(Date.now() + 3600000).toISOString(); // 1 hour
+
+    // Create password reset token
+    createPasswordResetToken({
+      userId: user.id,
+      token,
+      expiresAt,
+    });
+
+    // Send reset email
+    await sendPasswordResetEmail(user.email, token);
+
+    logEvent('info', '请求密码重置', { email: user.email }, user.id, req.ip);
+
+    return res.json({ success: true, message: '重置邮件已发送' });
+
+  } catch (error) {
+    console.error('请求密码重置失败:', error);
+    return res.status(500).json({ error: 'INTERNAL_ERROR', message: '发送失败，请稍后重试' });
+  }
+});
+
+// POST /api/auth/reset-password - Reset password with token
+app.post('/api/auth/reset-password', async (req, res) => {
+  try {
+    const { token, newPassword } = req.body;
+
+    if (!token || !newPassword) {
+      return res.status(400).json({ error: 'INVALID_INPUT', message: '缺少必要参数' });
+    }
+
+    if (newPassword.length < 6) {
+      return res.status(400).json({ error: 'PASSWORD_TOO_SHORT', message: '密码至少6个字符' });
+    }
+
+    // Get token from database
+    const resetToken = getPasswordResetToken(token);
+
+    if (!resetToken) {
+      return res.status(404).json({ error: 'INVALID_TOKEN', message: '无效的重置令牌' });
+    }
+
+    if (resetToken.used === 1) {
+      return res.status(400).json({ error: 'TOKEN_USED', message: '该令牌已被使用' });
+    }
+
+    if (new Date(resetToken.expiresAt) < new Date()) {
+      return res.status(400).json({ error: 'TOKEN_EXPIRED', message: '令牌已过期' });
+    }
+
+    // Update password
+    const passwordHash = await hashPassword(newPassword);
+    const db = getDb();
+    db.prepare('UPDATE users SET password_hash = ? WHERE id = ?')
+      .run(passwordHash, resetToken.userId);
+
+    // Mark token as used
+    markPasswordResetTokenUsed(token);
+
+    logEvent('info', '密码重置成功', {}, resetToken.userId, req.ip);
+
+    return res.json({ success: true, message: '密码已重置' });
+
+  } catch (error) {
+    console.error('密码重置失败:', error);
+    return res.status(500).json({ error: 'INTERNAL_ERROR', message: '重置失败' });
+  }
+});
+
+// POST /api/email/claim-binding-reward - Claim email binding reward
+app.post('/api/email/claim-binding-reward', requireAuth(JWT_SECRET), (req, res) => {
+  try {
+    const userId = req.auth.sub;
+    const subscription = getEmailSubscription(userId);
+
+    if (!subscription) {
+      return res.status(404).json({ error: 'NO_SUBSCRIPTION', message: '未找到邮箱订阅记录' });
+    }
+
+    if (subscription.emailVerified !== 1) {
+      return res.status(400).json({ error: 'EMAIL_NOT_VERIFIED', message: '邮箱未验证' });
+    }
+
+    if (subscription.bindingRewardClaimed === 1) {
+      return res.status(400).json({ error: 'ALREADY_CLAIMED', message: '奖励已领取' });
+    }
+
+    // Award points
+    const user = getUserById(userId);
+    const newPoints = user.points + EMAIL_BINDING_REWARD;
+    updateUserPoints(userId, newPoints);
+
+    // Mark as claimed
+    const db = getDb();
+    db.prepare('UPDATE email_subscriptions SET binding_reward_claimed = 1 WHERE user_id = ?')
+      .run(userId);
+
+    logEvent('info', '领取邮箱绑定奖励', { points: EMAIL_BINDING_REWARD }, userId, req.ip);
+
+    return res.json({
+      success: true,
+      pointsAwarded: EMAIL_BINDING_REWARD,
+      newPoints
+    });
+
+  } catch (error) {
+    console.error('领取绑定奖励失败:', error);
+    return res.status(500).json({ error: 'INTERNAL_ERROR', message: '领取失败' });
+  }
+});
+
+// POST /api/email/claim-subscription-reward - Claim subscription reward
+app.post('/api/email/claim-subscription-reward', requireAuth(JWT_SECRET), (req, res) => {
+  try {
+    const userId = req.auth.sub;
+    const subscription = getEmailSubscription(userId);
+
+    if (!subscription) {
+      return res.status(404).json({ error: 'NO_SUBSCRIPTION', message: '未找到邮箱订阅记录' });
+    }
+
+    // Check if at least one subscription is enabled
+    const hasSubscription = subscription.subDailyFortune || subscription.subMonthlyFortune ||
+                           subscription.subYearlyFortune || subscription.subBirthdayReminder ||
+                           subscription.subLowPoints || subscription.subFeatureUpdates ||
+                           subscription.subPromotions;
+
+    if (!hasSubscription) {
+      return res.status(400).json({ error: 'NO_ACTIVE_SUBSCRIPTION', message: '请至少启用一项订阅' });
+    }
+
+    if (subscription.subscriptionRewardClaimed === 1) {
+      return res.status(400).json({ error: 'ALREADY_CLAIMED', message: '奖励已领取' });
+    }
+
+    // Award points
+    const user = getUserById(userId);
+    const newPoints = user.points + EMAIL_SUBSCRIPTION_REWARD;
+    updateUserPoints(userId, newPoints);
+
+    // Mark as claimed
+    const db = getDb();
+    db.prepare('UPDATE email_subscriptions SET subscription_reward_claimed = 1 WHERE user_id = ?')
+      .run(userId);
+
+    logEvent('info', '领取订阅奖励', { points: EMAIL_SUBSCRIPTION_REWARD }, userId, req.ip);
+
+    return res.json({
+      success: true,
+      pointsAwarded: EMAIL_SUBSCRIPTION_REWARD,
+      newPoints
+    });
+
+  } catch (error) {
+    console.error('领取订阅奖励失败:', error);
+    return res.status(500).json({ error: 'INTERNAL_ERROR', message: '领取失败' });
   }
 });
 
@@ -2401,4 +2867,7 @@ app.get('*', (_req, res) => res.sendFile(path.join(distDir, 'index.html')));
 
 app.listen(PORT, () => {
   process.stdout.write(`server listening on ${PORT}\n`);
+
+  // Start email scheduler
+  startEmailScheduler();
 });
