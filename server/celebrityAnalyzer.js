@@ -9,7 +9,7 @@ const DEFAULT_API_BASE_URL = process.env.API_BASE_URL || 'https://ttkk.inping.co
 const DEFAULT_API_KEY = process.env.API_KEY || 'sk-xl7wmNBKET4xcCdXC47xNlA4I7bPm6NB4SBNQzp8eeJDhLap';
 
 // 名人分析使用的模型 - 需要高质量输出
-const CELEBRITY_ANALYSIS_MODEL = 'claude-sonnet-4-20250514';
+const CELEBRITY_ANALYSIS_MODEL = 'grok-4';
 const FALLBACK_MODELS = ['gemini-3-pro-preview', 'grok-4-auto'];
 
 /**

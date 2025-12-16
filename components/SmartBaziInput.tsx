@@ -1,6 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { Gender } from '../types';
-import { MapPin, Calendar, Clock, Zap, Sparkles } from 'lucide-react';
+import { Calendar, Clock, Zap, Sparkles, Info } from 'lucide-react';
+import LocationSelector, { LocationData } from './LocationSelector';
+import BirthDateInput from './BirthDateInput';
+import BirthTimeInput from './BirthTimeInput';
 
 // 动态导入 lunar-javascript 以减少初始加载
 let Lunar: any, Solar: any;
@@ -23,51 +26,31 @@ interface SmartBaziInputProps {
     hourPillar: string;
     startAge: string;
     firstDaYun: string;
+    longitude?: number;
+    latitude?: number;
+    trueSolarTimeOffset?: number;
   }) => void;
   gender: Gender;
 }
 
-// 中国主要城市时区数据 (用于真太阳时计算)
-const CHINA_CITIES = [
-  { name: '北京', longitude: 116.4, offset: 0 },
-  { name: '上海', longitude: 121.5, offset: 0 },
-  { name: '广州', longitude: 113.3, offset: 0 },
-  { name: '深圳', longitude: 114.1, offset: 0 },
-  { name: '成都', longitude: 104.1, offset: 0 },
-  { name: '重庆', longitude: 106.5, offset: 0 },
-  { name: '武汉', longitude: 114.3, offset: 0 },
-  { name: '西安', longitude: 108.9, offset: 0 },
-  { name: '杭州', longitude: 120.2, offset: 0 },
-  { name: '南京', longitude: 118.8, offset: 0 },
-  { name: '天津', longitude: 117.2, offset: 0 },
-  { name: '苏州', longitude: 120.6, offset: 0 },
-  { name: '郑州', longitude: 113.6, offset: 0 },
-  { name: '长沙', longitude: 112.9, offset: 0 },
-  { name: '沈阳', longitude: 123.4, offset: 0 },
-  { name: '青岛', longitude: 120.4, offset: 0 },
-  { name: '哈尔滨', longitude: 126.6, offset: 0 },
-  { name: '昆明', longitude: 102.7, offset: 0 },
-  { name: '乌鲁木齐', longitude: 87.6, offset: 0 },
-  { name: '拉萨', longitude: 91.1, offset: 0 },
-];
+// 默认位置：北京
+const DEFAULT_LOCATION: LocationData = {
+  province: '北京市',
+  city: '北京市',
+  longitude: 116.4074,
+  latitude: 39.9042,
+  fullName: '北京市',
+  trueSolarTimeOffset: -14, // (116.4074 - 120) * 4
+  isChina: true,
+};
 
 const SmartBaziInput: React.FC<SmartBaziInputProps> = ({ onBaziCalculated, gender }) => {
   const [birthDate, setBirthDate] = useState('');
   const [birthTime, setBirthTime] = useState('12:00');
-  const [birthPlace, setBirthPlace] = useState('北京');
+  const [location, setLocation] = useState<LocationData | null>(DEFAULT_LOCATION);
   const [calculatedBazi, setCalculatedBazi] = useState<any>(null);
   const [error, setError] = useState('');
-
-  const resolveCityFromBirthPlace = (place: string) => {
-    const normalized = String(place || '').trim();
-    if (!normalized) return CHINA_CITIES[0];
-
-    const exact = CHINA_CITIES.find(c => c.name === normalized || `${c.name}市` === normalized);
-    if (exact) return exact;
-
-    const included = CHINA_CITIES.find(c => normalized.includes(c.name) || normalized.includes(`${c.name}市`));
-    return included || CHINA_CITIES[0];
-  };
+  const [showTrueSolarInfo, setShowTrueSolarInfo] = useState(false);
 
   const calculateBazi = async () => {
     try {
@@ -86,26 +69,39 @@ const SmartBaziInput: React.FC<SmartBaziInputProps> = ({ onBaziCalculated, gende
       const [hour, minute] = birthTime.split(':').map(Number);
 
       // 计算真太阳时偏移 (中国标准时间使用东经120度,计算各地偏移)
-      const city = resolveCityFromBirthPlace(birthPlace);
-      const longitudeOffset = city ? (city.longitude - 120) * 4 : 0; // 每度经度4分钟时差
+      const currentLocation = location || DEFAULT_LOCATION;
+      const longitudeOffset = currentLocation.trueSolarTimeOffset;
 
-      // 调整时间
-      let adjustedHour = hour;
+      // 调整时间 - 真太阳时计算
       let adjustedMinute = minute + longitudeOffset;
+      let adjustedHour = hour;
+      let adjustedDay = day;
+      let adjustedMonth = month;
+      let adjustedYear = year;
 
-      if (adjustedMinute >= 60) {
-        adjustedHour += Math.floor(adjustedMinute / 60);
-        adjustedMinute = adjustedMinute % 60;
-      } else if (adjustedMinute < 0) {
-        adjustedHour -= Math.ceil(Math.abs(adjustedMinute) / 60);
-        adjustedMinute = 60 + (adjustedMinute % 60);
+      // 处理分钟溢出
+      while (adjustedMinute >= 60) {
+        adjustedHour += 1;
+        adjustedMinute -= 60;
+      }
+      while (adjustedMinute < 0) {
+        adjustedHour -= 1;
+        adjustedMinute += 60;
       }
 
-      if (adjustedHour >= 24) adjustedHour -= 24;
-      if (adjustedHour < 0) adjustedHour += 24;
+      // 处理小时溢出
+      while (adjustedHour >= 24) {
+        adjustedDay += 1;
+        adjustedHour -= 24;
+      }
+      while (adjustedHour < 0) {
+        adjustedDay -= 1;
+        adjustedHour += 24;
+      }
 
+      // 简化日期处理 - 让 Solar 库处理日期边界
       // 创建Solar对象并转换
-      const solar = Solar.fromYmdHms(year, month, day, adjustedHour, adjustedMinute, 0);
+      const solar = Solar.fromYmdHms(adjustedYear, adjustedMonth, adjustedDay, adjustedHour, Math.round(adjustedMinute), 0);
       const lunar = solar.getLunar();
       const eightChar = lunar.getEightChar();
 
@@ -146,8 +142,11 @@ const SmartBaziInput: React.FC<SmartBaziInputProps> = ({ onBaziCalculated, gende
         directionNote = isYangYear ? '(阳女逆行)' : '(阴女顺行)';
       }
 
+      // 格式化真太阳时时间
+      const trueSolarTimeStr = `${String(adjustedHour).padStart(2, '0')}:${String(Math.round(adjustedMinute)).padStart(2, '0')}`;
+
       const baziData = {
-        birthPlace: birthPlace || city?.name || '北京',
+        birthPlace: currentLocation.fullName,
         birthYear: year.toString(),
         yearPillar,
         monthPillar,
@@ -159,6 +158,11 @@ const SmartBaziInput: React.FC<SmartBaziInputProps> = ({ onBaziCalculated, gende
         solarTerm: lunar.getJieQi(),
         direction: direction + directionNote,  // 大运方向说明
         startDetail: `${startYear}年${startMonth}个月${startDay}天`, // 详细起运时间
+        longitude: currentLocation.longitude,
+        latitude: currentLocation.latitude,
+        trueSolarTimeOffset: longitudeOffset,
+        localTime: `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`,
+        trueSolarTime: trueSolarTimeStr,
       };
 
       setCalculatedBazi(baziData);
@@ -175,7 +179,23 @@ const SmartBaziInput: React.FC<SmartBaziInputProps> = ({ onBaziCalculated, gende
     if (birthDate && birthTime) {
       calculateBazi();
     }
-  }, [birthDate, birthTime, birthPlace, gender]);
+  }, [birthDate, birthTime, location, gender]);
+
+  // 格式化偏移时间显示
+  const formatOffset = (offset: number) => {
+    if (offset === 0) return '无偏移';
+    const sign = offset >= 0 ? '+' : '';
+    const absOffset = Math.abs(offset);
+    const hours = Math.floor(absOffset / 60);
+    const minutes = absOffset % 60;
+    if (hours > 0 && minutes > 0) {
+      return `${sign}${offset >= 0 ? '' : '-'}${hours}时${minutes}分`;
+    } else if (hours > 0) {
+      return `${sign}${offset >= 0 ? '' : '-'}${hours}小时`;
+    } else {
+      return `${sign}${offset}分钟`;
+    }
+  };
 
   return (
     <div className="bg-gradient-to-br from-indigo-50 to-blue-50 p-6 rounded-2xl border border-indigo-200 space-y-4">
@@ -185,7 +205,7 @@ const SmartBaziInput: React.FC<SmartBaziInputProps> = ({ onBaziCalculated, gende
         </div>
         <div>
           <h3 className="text-lg font-bold text-gray-800">智能八字计算</h3>
-          <p className="text-xs text-gray-600">填写出生信息,自动生成准确八字</p>
+          <p className="text-xs text-gray-600">填写出生信息,自动生成准确八字 (支持真太阳时校正)</p>
         </div>
       </div>
 
@@ -195,13 +215,11 @@ const SmartBaziInput: React.FC<SmartBaziInputProps> = ({ onBaziCalculated, gende
           <Calendar className="w-4 h-4 text-indigo-600" />
           出生日期 (阳历)
         </label>
-        <input
-          type="date"
+        <BirthDateInput
           value={birthDate}
-          onChange={(e) => setBirthDate(e.target.value)}
+          onChange={setBirthDate}
           min="1900-01-01"
           max="2100-12-31"
-          className="w-full px-4 py-2.5 border border-indigo-200 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none bg-white font-medium"
         />
       </div>
 
@@ -209,34 +227,47 @@ const SmartBaziInput: React.FC<SmartBaziInputProps> = ({ onBaziCalculated, gende
       <div>
         <label className="block text-sm font-bold text-gray-700 mb-2 flex items-center gap-2">
           <Clock className="w-4 h-4 text-indigo-600" />
-          出生时间
+          出生时间 (当地钟表时间)
         </label>
-        <input
-          type="time"
+        <BirthTimeInput
           value={birthTime}
-          onChange={(e) => setBirthTime(e.target.value)}
-          className="w-full px-4 py-2.5 border border-indigo-200 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none bg-white font-medium"
+          onChange={setBirthTime}
+          showShiChenInfo={true}
         />
       </div>
 
-      {/* 出生地点 */}
+      {/* 出生地点 - 使用新的级联选择器 */}
       <div>
-        <label className="block text-sm font-bold text-gray-700 mb-2 flex items-center gap-2">
-          <MapPin className="w-4 h-4 text-indigo-600" />
-          出生地点 (用于真太阳时修正)
-        </label>
-        <input
-          value={birthPlace}
-          onChange={(e) => setBirthPlace(e.target.value)}
-          list="birthplace-suggestions"
-          placeholder="优先输入城市（如：北京/上海/深圳），也支持完整地址"
-          className="w-full px-4 py-2.5 border border-indigo-200 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none bg-white font-medium"
+        <div className="flex items-center justify-between mb-2">
+          <label className="text-sm font-bold text-gray-700 flex items-center gap-2">
+            出生地点 (用于真太阳时校正)
+          </label>
+          <button
+            type="button"
+            onClick={() => setShowTrueSolarInfo(!showTrueSolarInfo)}
+            className="text-xs text-indigo-600 hover:text-indigo-800 flex items-center gap-1"
+          >
+            <Info className="w-3 h-3" />
+            什么是真太阳时?
+          </button>
+        </div>
+
+        {showTrueSolarInfo && (
+          <div className="mb-3 p-3 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-800">
+            <p className="font-bold mb-1">真太阳时说明:</p>
+            <p>中国使用北京时间(东经120°),但不同地区的实际太阳位置不同。</p>
+            <p className="mt-1">例如: 乌鲁木齐(东经87.6°)比北京慢约2小时10分钟</p>
+            <p className="mt-1">八字排盘需要使用出生地的真太阳时,才能准确确定时辰。</p>
+          </div>
+        )}
+
+        <LocationSelector
+          value={location}
+          onChange={setLocation}
+          placeholder="搜索或选择出生地点"
+          showOffset={true}
+          showCoordinates={false}
         />
-        <datalist id="birthplace-suggestions">
-          {CHINA_CITIES.map((city) => (
-            <option key={city.name} value={city.name} />
-          ))}
-        </datalist>
       </div>
 
       {/* 错误提示 */}
@@ -253,6 +284,8 @@ const SmartBaziInput: React.FC<SmartBaziInputProps> = ({ onBaziCalculated, gende
             <Sparkles className="w-4 h-4 text-amber-500" />
             计算结果
           </h4>
+
+          {/* 四柱显示 */}
           <div className="grid grid-cols-4 gap-2 mb-3">
             <div className="text-center">
               <div className="text-xs text-gray-500 mb-1">年柱</div>
@@ -271,7 +304,9 @@ const SmartBaziInput: React.FC<SmartBaziInputProps> = ({ onBaziCalculated, gende
               <div className="font-bold text-lg text-indigo-700 font-serif-sc">{calculatedBazi.hourPillar}</div>
             </div>
           </div>
+
           <div className="space-y-2 text-xs">
+            {/* 农历和节气 */}
             <div className="grid grid-cols-2 gap-2">
               <div className="bg-indigo-50 rounded-lg p-2">
                 <span className="text-gray-600">农历：</span>
@@ -282,6 +317,31 @@ const SmartBaziInput: React.FC<SmartBaziInputProps> = ({ onBaziCalculated, gende
                 <span className="font-medium text-gray-800">{calculatedBazi.solarTerm || '无'}</span>
               </div>
             </div>
+
+            {/* 真太阳时信息 */}
+            <div className="bg-gradient-to-r from-amber-50 to-orange-50 rounded-lg p-3 border border-amber-200">
+              <div className="flex items-center justify-between mb-1">
+                <span className="text-gray-700 font-bold">真太阳时校正</span>
+                <span className="text-amber-700 font-bold text-xs">
+                  {formatOffset(calculatedBazi.trueSolarTimeOffset)}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2 mt-2">
+                <div>
+                  <span className="text-gray-600">钟表时间：</span>
+                  <span className="font-medium text-gray-700">{calculatedBazi.localTime}</span>
+                </div>
+                <div>
+                  <span className="text-gray-600">真太阳时：</span>
+                  <span className="font-bold text-amber-700">{calculatedBazi.trueSolarTime}</span>
+                </div>
+              </div>
+              <div className="mt-1 text-xs text-gray-500">
+                出生地: {calculatedBazi.birthPlace} (东经{location?.longitude.toFixed(2)}°)
+              </div>
+            </div>
+
+            {/* 大运信息 */}
             <div className="bg-gradient-to-r from-indigo-50 to-blue-50 rounded-lg p-3 border border-indigo-200">
               <div className="flex items-center justify-between mb-1">
                 <span className="text-gray-700 font-bold">大运信息</span>
